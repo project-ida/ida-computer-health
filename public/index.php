@@ -1,0 +1,96 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/../src/health.php';
+
+header('Cache-Control: no-store');
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: no-referrer');
+header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+$demo = PHP_SAPI === 'cli-server' && getenv('IDA_HEALTH_DEMO') === '1';
+// Apache authentication must protect the directory and all its endpoints.
+if (!$demo && empty($_SERVER['REMOTE_USER'])) {
+    http_response_code(403); header('Content-Type: text/plain; charset=utf-8');
+    exit('Authentication required.');
+}
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
+    http_response_code(405); header('Allow: GET'); exit;
+}
+if (isset($_GET['api'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    $api = $_GET['api'];
+    $range = $_GET['range'] ?? '24h';
+    $name = $_GET['computer'] ?? '';
+    if (!in_array($api, ['overview', 'history'], true) ||
+        ($api === 'history' && (!is_string($range) || !isset(WINDOWS[$range]) ||
+         !is_string($name) || $name === '' || strlen($name) > 256 || strpos($name, "\0") !== false))) {
+        http_response_code(400); echo json_encode(['error' => 'Invalid request.']); exit;
+    }
+    $now = time();
+    try {
+        $config = $demo ? [] : settings();
+        $db = $demo ? null : database($config);
+        $zone = $config['display_timezone'] ?? ($demo ? 'UTC' : $db->query('SHOW timezone')->fetchColumn());
+        if (!is_string($zone)) throw new RuntimeException('Invalid display timezone');
+        new DateTimeZone($zone);
+        if ($api === 'overview') {
+            $data = ['computers' => $demo ? demo_latest($now) : latest($db, $config['expected_computers'] ?? [], $now)];
+        } else {
+            [$duration, $bucket] = WINDOWS[$range];
+            $start = $now - $duration;
+            $data = ['start' => $start, 'end' => $now, 'bucket' => $bucket,
+                'points' => $demo ? demo_history($name, $start, $now, $bucket) : history($db, $name, $start, $now, $bucket)];
+        }
+        if ($db) $db->commit();
+        echo json_encode($data + ['server_time' => $now, 'timezone' => $zone, 'demo' => $demo], JSON_THROW_ON_ERROR);
+    } catch (Throwable $error) {
+        // Never expose database error strings, connection details or credentials.
+        error_log('Computer health API failed: ' . get_class($error));
+        http_response_code(503); echo json_encode(['error' => 'Monitoring data unavailable. Check the server configuration.']);
+    }
+    exit;
+}
+header('Content-Type: text/html; charset=utf-8');
+?>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IDA Computer Health</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<main>
+<header class="top">
+  <div><div class="eyebrow">IDA / Infrastructure</div><h1>Computer health</h1><p>System resources and reporting status</p></div>
+  <div class="refresh"><span id="updated" role="status">Loading…</span><button id="refresh" type="button">Refresh now</button></div>
+</header>
+<p id="demo" class="notice" hidden>Demo mode — synthetic measurements only.</p>
+<p id="error" class="notice error" role="alert" hidden></p>
+<section class="summary" aria-label="Computer status summary">
+  <div><span>Reporting</span><strong id="reporting">—</strong></div>
+  <div><span>Healthy</span><strong id="healthy">—</strong></div>
+  <div><span>Warnings / critical</span><strong id="warnings">—</strong></div>
+  <div><span>Not reporting</span><strong id="missing">—</strong></div>
+</section>
+<section class="panel">
+  <div class="heading"><h2>Computers</h2><span>Updates every minute</span></div>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Computer</th><th>Status</th><th>CPU used</th><th>RAM available</th><th>Disk free</th><th>Swap used</th><th>Uptime</th><th>Last sample</th></tr></thead>
+    <tbody id="computers"><tr><td colspan="8">Loading measurements…</td></tr></tbody>
+  </table></div>
+  <p class="footnote">RAM and disk: remaining capacity. Stale rows show the last known values.</p>
+</section>
+<section class="panel" id="details">
+  <div class="heading detail-head"><div><h2>History</h2><p id="history-note">Select a computer to explore its measurements.</p></div>
+    <div class="controls"><label>Computer<select id="computer" disabled><option value="">Select a computer</option></select></label>
+    <label>Time range<select id="range"><option value="1h">Last hour</option><option value="24h" selected>Last 24 hours</option><option value="7d">Last 7 days</option><option value="30d">Last 30 days</option></select></label></div>
+  </div>
+  <p id="history-error" class="notice error" role="alert" hidden></p>
+  <div id="charts" class="charts"></div>
+</section>
+<footer>IDA Computer Health · Read-only monitoring</footer>
+</main>
+</body>
+</html>

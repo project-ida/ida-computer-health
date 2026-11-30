@@ -1,0 +1,16 @@
+# Include inside an existing HTTPS virtual host. Adjust paths and the
+# permitted network before deployment. Loopback-only access by default.
+Alias /computer-health/ /srv/ida-computer-health/public/
+<Directory /srv/ida-computer-health/public>
+    Options -Indexes -MultiViews
+    AllowOverride None
+    DirectoryIndex index.php
+    AuthType Basic
+    AuthName "Computer Health"
+    AuthUserFile /etc/ida-computer-health/htpasswd
+    <RequireAll>
+        Require expr %{HTTPS} == 'on'
+        Require ip 127.0.0.1 ::1
+        Require valid-user
+    </RequireAll>
+</Directory>

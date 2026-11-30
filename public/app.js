@@ -1,0 +1,142 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const GIB = 1073741824;
+const labels = {healthy: 'Healthy', warning: 'Warning', critical: 'Critical', missing: 'Not reporting'};
+let rows = [], zone = 'UTC', selected = '', busy = false, historyRequest = null;
+const fmt = (n, digits = 1) => n == null ? '—' : Number(n).toLocaleString('en-GB', {maximumFractionDigits: digits});
+const time = (n, short = false) => n == null ? '—' : new Intl.DateTimeFormat('en-GB', {
+    timeZone: zone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    ...(short ? {} : {year: 'numeric', second: '2-digit'}), hourCycle: 'h23'
+}).format(new Date(n * 1000));
+function duration(s) {
+    if (s == null) return '—';
+    if (s < 0) return 'Clock ahead';
+    if (s < 60) return `${Math.floor(s)}s`;
+    if (s < 3600) return `${Math.floor(s/60)}m`;
+    if (s < 86400) return `${Math.floor(s/3600)}h ${Math.floor(s%3600/60)}m`;
+    return `${Math.floor(s/86400)}d ${Math.floor(s%86400/3600)}h`;
+}
+function el(tag, text, cls) {
+    const node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (cls) node.className = cls;
+    return node;
+}
+function metric(part, total, pct, kind) {
+    const td = el('td', null, 'metric');
+    if (part == null || total == null || pct == null) {
+        td.append(el('strong', kind === 'swap' && total === 0 ? 'Disabled' : '—')); return td;
+    }
+    td.append(el('strong', `${fmt(part/GIB)} / ${fmt(total/GIB)} GiB`));
+    const p = el('progress'); p.max = 100; p.value = Math.max(0, Math.min(100, pct));
+    p.setAttribute('aria-label', `${kind} ${kind === 'swap' ? 'used' : 'available'}`);
+    if (kind !== 'swap') p.className = pct <= 5 ? 'critical' : pct <= (kind === 'disk' ? 15 : 10) ? 'warning' : '';
+    td.append(p, el('span', `${fmt(pct)}% ${kind === 'swap' ? 'used' : 'free'}`, 'small'));
+    return td;
+}
+function drawTable() {
+    const body = $('computers'); body.replaceChildren();
+    if (!rows.length) { const tr = el('tr'), td = el('td', 'No computers have reported.'); td.colSpan = 8; tr.append(td); body.append(tr); }
+    for (const r of rows) {
+        const tr = el('tr'); if (r.computer_name === selected) tr.className = 'selected';
+        const name = el('button', r.computer_name, 'name'); name.type = 'button';
+        name.addEventListener('click', () => { choose(r.computer_name); $('details').scrollIntoView({block: 'nearest'}); });
+        const nameCell = el('td'); nameCell.append(name);
+        const status = el('td'); status.append(el('span', labels[r.status] || 'Unknown', `status ${r.status}`));
+        if (r.reasons.length) status.append(el('span', r.reasons.join('; '), 'small'));
+        const cpu = el('td'); cpu.append(el('strong', r.cpu_percent == null ? '—' : `${fmt(r.cpu_percent)}%`));
+        const last = el('td'); last.append(el('strong', duration(r.age_seconds)), el('span', time(r.ts, true), 'small'));
+        tr.append(nameCell, status, cpu,
+            metric(r.memory_available_bytes,r.memory_total_bytes,r.ram_free_percent,'ram'),
+            metric(r.disk_free_bytes,r.disk_total_bytes,r.disk_free_percent,'disk'),
+            metric(r.swap_used_bytes,r.swap_total_bytes,r.swap_used_percent,'swap'),
+            el('td',duration(r.uptime_seconds)),last); body.append(tr);
+    }
+}
+async function request(params, signal) {
+    const res = await fetch('?' + new URLSearchParams(params), {cache:'no-store', signal});
+    if (!res.ok) throw new Error(`Request failed (${res.status})`);
+    return res.json();
+}
+function choose(name) {
+    selected = name; $('computer').value = name; drawTable(); loadHistory(true);
+}
+async function refresh() {
+    if (busy) return; busy = true; $('refresh').disabled = true;
+    try {
+        const data = await request({api:'overview'}); rows = data.computers; zone = data.timezone;
+        $('demo').hidden = !data.demo; $('error').hidden = true;
+        const missing = rows.filter(r => r.status === 'missing').length;
+        $('reporting').textContent = `${rows.length-missing} / ${rows.length}`;
+        $('healthy').textContent = rows.filter(r => r.status === 'healthy').length;
+        $('warnings').textContent = rows.filter(r => ['warning','critical'].includes(r.status)).length;
+        $('missing').textContent = missing;
+        $('updated').textContent = `Updated ${time(data.server_time)} · ${zone}`;
+        const select = $('computer'); select.replaceChildren();
+        if (!rows.length) select.append(new Option('No computers', ''));
+        for (const r of rows) select.append(new Option(r.computer_name,r.computer_name));
+        select.disabled = !rows.length;
+        const previous = selected;
+        if (!rows.some(r => r.computer_name === selected)) selected = rows[0]?.computer_name || '';
+        select.value = selected; drawTable(); await loadHistory(previous !== selected);
+    } catch (error) {
+        $('error').textContent = 'Refresh failed. Displayed values, if any, are from the last successful refresh.';
+        $('error').hidden = false;
+    } finally { busy = false; $('refresh').disabled = false; }
+}
+const svgNS = 'http://www.w3.org/2000/svg';
+function svgEl(tag, attrs, text) {
+    const node = document.createElementNS(svgNS, tag);
+    for (const [k,v] of Object.entries(attrs)) node.setAttribute(k,v);
+    if (text != null) node.textContent = text;
+    return node;
+}
+function chart(data, key, title, unit, aggregate) {
+    const card = el('article', null, 'chart'); card.append(el('h3',title));
+    const valid = data.points.filter(p => p[key] != null && Number.isFinite(p[key]));
+    const last = valid.at(-1);
+    card.append(el('div',last ? `${fmt(last[key])} ${unit}` : '—','value'),el('p',aggregate,'caption'));
+    if (!valid.length) {card.append(el('p','No measurements in this range.','empty'));return card;}
+    const W=620,H=205,L=61,R=15,T=12,B=35, pw=W-L-R, ph=H-T-B;
+    const vals=valid.map(p=>p[key]); let lo=Math.min(...vals),hi=Math.max(...vals);
+    if (key === 'cpu') {lo=0;hi=100;} else {const pad=Math.max((hi-lo)*0.12,hi*0.015,0.01);lo=Math.max(0,lo-pad);hi+=pad;}
+    const x=t=>L+Math.max(0,Math.min(1,(t-data.start)/(data.end-data.start)))*pw;
+    const y=v=>T+(1-(v-lo)/(hi-lo))*ph;
+    const svg=svgEl('svg',{viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':`${title} over selected period`});
+    for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4, yy=y(v);svg.append(svgEl('line',{x1:L,x2:W-R,y1:yy,y2:yy,class:'gridline'}),svgEl('text',{x:L-7,y:yy+3,'text-anchor':'end',class:'axis'},fmt(v,2)));}
+    for(let i=0;i<=4;i++){const t=data.start+(data.end-data.start)*i/4;svg.append(svgEl('text',{x:x(t),y:H-11,'text-anchor':i===0?'start':i===4?'end':'middle',class:'axis'},time(t,true)));}
+    let path='',prev=null,segmentLength=0,segmentStart=null;
+    function finishSegment(){if(segmentLength===1)svg.append(svgEl('circle',{cx:x(segmentStart.ts),cy:y(segmentStart[key]),r:2.6,class:'point'}));}
+    for(const p of data.points){
+        if(p[key]==null || !Number.isFinite(p[key])){finishSegment();prev=null;segmentLength=0;continue;}
+        if(prev===null || p.ts-prev>data.bucket*1.5){finishSegment();path+=`M${x(p.ts)},${y(p[key])}`;segmentLength=1;segmentStart=p;}
+        else{path+=` L${x(p.ts)},${y(p[key])}`;segmentLength++;}prev=p.ts;
+    }
+    finishSegment(); svg.append(svgEl('path',{d:path,class:'trace'}));
+    const cursor=svgEl('line',{x1:L,x2:L,y1:T,y2:H-B,class:'cursor',visibility:'hidden'});svg.append(cursor);
+    const readout=el('p','Hover over the plot for a value.','readout');
+    svg.addEventListener('pointermove',e=>{
+        const pt=svg.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;const local=pt.matrixTransform(svg.getScreenCTM().inverse());
+        const t=data.start+(local.x-L)/pw*(data.end-data.start);
+        const near=valid.reduce((a,b)=>Math.abs(a.ts-t)<Math.abs(b.ts-t)?a:b);
+        if(local.x<L || local.x>W-R || Math.abs(near.ts-t)>data.bucket*1.5){cursor.setAttribute('visibility','hidden');readout.textContent='No sample near this time.';return;}
+        cursor.setAttribute('x1',x(near.ts));cursor.setAttribute('x2',x(near.ts));cursor.setAttribute('visibility','visible');
+        readout.textContent=`${time(near.ts)} · ${fmt(near[key],2)} ${unit}`;
+    });
+    svg.addEventListener('pointerleave',()=>{cursor.setAttribute('visibility','hidden');readout.textContent='Hover over the plot for a value.';});
+    card.append(svg,readout);return card;
+}
+async function loadHistory(clear = false) {
+    historyRequest?.abort(); $('history-error').hidden = true;
+    const charts = $('charts');
+    if (!selected) {charts.replaceChildren(el('p','No computer selected.','empty'));$('history-note').textContent='Select a computer to explore its measurements.';return;}
+    if (clear) {charts.replaceChildren(el('p','Loading history…','empty'));$('history-note').textContent='Loading history…';}
+    const controller=new AbortController();historyRequest=controller;
+    try {
+        const data=await request({api:'history',computer:selected,range:$('range').value},controller.signal);
+        if(controller.signal.aborted)return;
+        $('history-note').textContent=`${selected} · ${data.bucket/60}-min buckets · ${zone}`;
+        charts.replaceChildren(chart(data,'cpu','CPU utilisation','%','Mean per bucket'),chart(data,'ram','Available RAM','GiB','Minimum per bucket'),chart(data,'disk','Free disk space','GiB','Minimum per bucket'),chart(data,'swap','Swap used','GiB','Maximum per bucket'));
+    } catch(e) {if(e.name==='AbortError')return;$('history-error').textContent='History could not be loaded.';$('history-error').hidden=false;}
+}
+$('refresh').addEventListener('click',refresh);$('computer').addEventListener('change',e=>choose(e.target.value));$('range').addEventListener('change',()=>loadHistory(true));refresh();setInterval(refresh,60000);
