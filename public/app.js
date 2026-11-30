@@ -41,7 +41,11 @@ function drawTable() {
         const tr = el('tr'); tr.dataset.computerName = r.computer_name;
         if (r.computer_name === selected) tr.className = 'selected';
         const name = el('button', r.computer_name, 'name'); name.type = 'button';
-        name.addEventListener('click', () => choose(r.computer_name));
+        name.addEventListener('click', () => {
+            choose(r.computer_name);
+            const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            $('details').scrollIntoView({block: 'start', behavior: reducedMotion ? 'instant' : 'smooth'});
+        });
         const nameCell = el('td'); nameCell.append(name);
         const status = el('td'); status.append(el('span', labels[r.status] || 'Unknown', `status ${r.status}`));
         if (r.reasons.length) status.append(el('span', r.reasons.join('; '), 'small'));
