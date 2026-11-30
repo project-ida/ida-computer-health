@@ -165,82 +165,61 @@ SQL;
     return select_computers($rows, $selected, $now);
 }
 
-// A missing file is an empty description map. Never rewrite malformed JSON.
-function read_descriptions(string $path): array {
+// Metadata is optional so an unavailable registry cannot hide health measurements.
+function read_registry(PDO $db): array {
+    $db->exec('SAVEPOINT computer_registry');
+    try {
+        $rows = $db->query('SELECT computer_name, description, anydesk_address,
+            EXTRACT(EPOCH FROM anydesk_updated_at) AS anydesk_updated_ts FROM public.computers')
+            ->fetchAll(PDO::FETCH_ASSOC);
+        $warning = null;
+    } catch (PDOException $error) {
+        $db->exec('ROLLBACK TO SAVEPOINT computer_registry');
+        $rows = [];
+        $warning = 'Computer metadata unavailable. Check read access to the computers table.';
+    }
+    $db->exec('RELEASE SAVEPOINT computer_registry');
+    return [$rows, $warning];
+}
+
+// Include registered computers without health measurements and health-only computers.
+function merge_registry(array $rows, array $registry, int $now): array {
+    $byName = array_column($rows, null, 'computer_name');
+    foreach ($registry as $record) {
+        $name = $record['computer_name'];
+        $row = $byName[$name] ?? health_row(['computer_name' => $name], $now);
+        $row['description'] = $record['description'] ?? '';
+        $row['anydesk_address'] = $record['anydesk_address'] ?? '';
+        $row['anydesk_updated_ts'] = number($record['anydesk_updated_ts'] ?? null);
+        $row['anydesk_age_seconds'] = $row['anydesk_updated_ts'] === null
+            ? null : $now - $row['anydesk_updated_ts'];
+        $byName[$name] = $row;
+    }
+    return array_values($byName);
+}
+
+// Optional local overrides are read-only. Blank entries defer to the database.
+function read_description_overrides(string $path): array {
     clearstatcache(true, $path);
     if (!file_exists($path) && !is_link($path)) return [new stdClass(), null];
     $raw = @file_get_contents($path);
-    if ($raw === false) throw new RuntimeException('Cannot read computer_descriptions.json.');
+    if ($raw === false) return [new stdClass(), 'Cannot read computer_descriptions.json.'];
     try {
         $map = json_decode($raw, false, 512, JSON_THROW_ON_ERROR);
-    } catch (JsonException $e) {
-        throw new RuntimeException('Invalid JSON in computer_descriptions.json.');
-    }
-    if (!$map instanceof stdClass) {
-        throw new RuntimeException('computer_descriptions.json must be an object mapping computer names to strings.');
-    }
-    foreach ($map as $description) {
-        if (!is_string($description)) {
-            throw new RuntimeException('All computer descriptions must be strings.');
+        if (!$map instanceof stdClass) throw new RuntimeException('Expected an object');
+        foreach ($map as $description) {
+            if (!is_string($description)) throw new RuntimeException('Expected strings');
         }
-    }
-    return [$map, $raw];
-}
-
-// Synchronise only missing keys. Retain descriptions for computers no longer reporting.
-// Failure to read or write the optional file must not prevent monitoring.
-function sync_descriptions(string $path, array $names): array {
-    $map = new stdClass();
-    $lock = null;
-    $temp = null;
-    try {
-        [$map, $raw] = read_descriptions($path);
-        $needsWrite = $raw === null;
-        foreach ($names as $name) {
-            if (!property_exists($map, $name)) $needsWrite = true;
-        }
-        if (!$needsWrite) return [$map, null];
-
-        // Serialise dashboard writers; use a separate lock because the JSON is replaced atomically.
-        $lock = @fopen($path . '.lock', 'c');
-        if ($lock === false) throw new RuntimeException('Cannot update computer_descriptions.json. Check directory permissions.');
-        if (!flock($lock, LOCK_EX | LOCK_NB)) return [$map, null];
-        // Re-read after locking so a concurrent request or completed manual edit is preserved.
-        [$map, $raw] = read_descriptions($path);
-        $changed = $raw === null;
-        foreach ($names as $name) {
-            if (!property_exists($map, $name)) {
-                $map->{$name} = '';
-                $changed = true;
-            }
-        }
-        if (!$changed) return [$map, null];
-        $json = json_encode($map, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
-        $temp = @tempnam(dirname($path), '.computer-descriptions-');
-        if ($temp === false || dirname($temp) !== dirname($path) ||
-            @file_put_contents($temp, $json) !== strlen($json)) {
-            throw new RuntimeException('Cannot update computer_descriptions.json. Check directory permissions.');
-        }
-        // If an editor saved during this update, defer the merge to the next refresh.
-        [$current, $currentRaw] = read_descriptions($path);
-        if ($currentRaw !== $raw) return [$current, null];
-        if (!@rename($temp, $path)) {
-            throw new RuntimeException('Cannot update computer_descriptions.json. Check directory permissions.');
-        }
-        $temp = null;
         return [$map, null];
-    } catch (Throwable $error) {
-        return [$map, $error instanceof JsonException ? 'Cannot encode computer descriptions.' :
-            ($error instanceof RuntimeException ? $error->getMessage() : 'Computer descriptions unavailable.')];
-    } finally {
-        if (is_string($temp)) @unlink($temp);
-        if (is_resource($lock)) fclose($lock);
+    } catch (JsonException | RuntimeException $error) {
+        return [new stdClass(), 'Invalid computer_descriptions.json; using database descriptions.'];
     }
 }
 
 function add_descriptions(array $rows, stdClass $map): array {
     foreach ($rows as &$row) {
-        $row['description'] = $map->{$row['computer_name']} ?? '';
+        $override = $map->{$row['computer_name']} ?? '';
+        $row['description'] = trim($override) !== '' ? $override : ($row['description'] ?? '');
     }
     unset($row);
     return $rows;
@@ -278,7 +257,14 @@ function demo_latest(int $now): array {
         ], $now);
     }
     $rows[] = health_row(['computer_name' => 'computer-05'], $now);
-    return $rows;
+    return merge_registry($rows, [
+        ['computer_name' => 'computer-01', 'description' => 'Temperature monitoring',
+            'anydesk_address' => '123456789', 'anydesk_updated_ts' => $now - 18],
+        ['computer_name' => 'computer-02', 'description' => 'Pressure monitoring',
+            'anydesk_address' => '1234567890', 'anydesk_updated_ts' => $now - 32],
+        ['computer_name' => 'computer-03', 'anydesk_address' => 'example@ad',
+            'anydesk_updated_ts' => $now - 980],
+    ], $now);
 }
 
 function demo_history(string $name, int $start, int $end, int $bucket): array {

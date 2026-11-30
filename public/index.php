@@ -42,7 +42,17 @@ if (isset($_GET['api'])) {
         if (!is_string($zone)) throw new RuntimeException('Invalid display timezone');
         new DateTimeZone($zone);
         if ($api === 'overview') {
-            $data = ['computers' => $demo ? demo_latest($now) : latest($db, [], $now)];
+            $rows = $demo ? demo_latest($now) : latest($db, [], $now);
+            $warnings = [];
+            if (!$demo) {
+                [$registry, $registryWarning] = read_registry($db);
+                $rows = select_computers(merge_registry($rows, $registry, $now), $selected, $now);
+                [$overrides, $descriptionWarning] = read_description_overrides(dirname(__DIR__) . '/computer_descriptions.json');
+                $rows = add_descriptions($rows, $overrides);
+                $warnings = array_filter([$registryWarning, $descriptionWarning]);
+            }
+            $data = ['computers' => select_computers($rows, $selected, $now),
+                'description_warning' => implode(' ', $warnings)];
         } else {
             [$duration, $bucket] = WINDOWS[$range];
             $start = $now - $duration;
@@ -50,13 +60,6 @@ if (isset($_GET['api'])) {
                 'points' => $demo ? demo_history($name, $start, $now, $bucket) : history($db, $name, $start, $now, $bucket)];
         }
         if ($db) $db->commit();
-        if ($api === 'overview' && !$demo) {
-            // Discover descriptions from all database computers, independent of the display filter.
-            [$descriptions, $warning] = sync_descriptions(dirname(__DIR__) . '/computer_descriptions.json',
-                array_column($data['computers'], 'computer_name'));
-            $data['computers'] = add_descriptions(select_computers($data['computers'], $selected, $now), $descriptions);
-            $data['description_warning'] = $warning;
-        }
         echo json_encode($data + ['server_time' => $now, 'timezone' => $zone, 'demo' => $demo], JSON_THROW_ON_ERROR);
     } catch (SetupException $error) {
         http_response_code(503); echo json_encode(['error' => $error->getMessage()]);
@@ -95,8 +98,8 @@ header('Content-Type: text/html; charset=utf-8');
 <section class="panel">
   <div class="heading"><h2>Computers</h2><span>Updates every minute</span></div>
   <div class="table-wrap"><table>
-    <thead><tr><th>Computer</th><th>Status</th><th>CPU used</th><th>RAM available</th><th>Disk free</th><th>Swap used</th><th>Uptime</th><th>Last sample</th></tr></thead>
-    <tbody id="computers"><tr><td colspan="8">Loading measurements…</td></tr></tbody>
+    <thead><tr><th>Computer</th><th>AnyDesk</th><th>Status</th><th>CPU used</th><th>RAM available</th><th>Disk free</th><th>Swap used</th><th>Uptime</th><th>Last sample</th></tr></thead>
+    <tbody id="computers"><tr><td colspan="9">Loading measurements…</td></tr></tbody>
   </table></div>
   <p class="footnote">RAM and disk: remaining capacity. Stale rows show the last known values.</p>
   <p id="description-warning" class="footnote" role="status" hidden></p>

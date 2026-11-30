@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const GIB = 1073741824;
 const labels = {healthy: 'Healthy', warning: 'Warning', critical: 'Critical', missing: 'Not reporting'};
-let rows = [], zone = 'UTC', selected = '', busy = false, historyRequest = null;
+let rows = [], zone = 'UTC', selected = '', busy = false, historyRequest = null, demoMode = false;
 const fmt = (n, digits = 1) => n == null ? '—' : Number(n).toLocaleString('en-GB', {maximumFractionDigits: digits});
 const time = (n, short = false) => n == null ? '—' : new Intl.DateTimeFormat('en-GB', {
     timeZone: zone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -34,9 +34,35 @@ function metric(part, total, pct, kind) {
     td.append(p, el('span', `${fmt(pct)}% ${kind === 'swap' ? 'used' : 'free'}`, 'small'));
     return td;
 }
+function anydeskCell(row) {
+    const td = el('td', null, 'anydesk');
+    const address = typeof row.anydesk_address === 'string' ? row.anydesk_address.trim() : '';
+    if (!address) { td.textContent = '—'; return td; }
+    // Accept only an ID or alias, never a URL, command or extra arguments.
+    const valid = /^(?:[0-9]{9,10}|[a-z0-9_.-]{1,25}@[a-z0-9_.-]{1,63})$/i.test(address);
+    const updated = row.anydesk_updated_ts;
+    const age = row.anydesk_age_seconds;
+    const last = updated == null ? 'Verification time unknown' : `Last reported: ${time(updated)} · ${zone}`;
+    const link = el(valid && !demoMode ? 'a' : 'span', address, 'anydesk-address');
+    if (valid && !demoMode) {
+        link.href = 'anydesk:' + address;
+        link.title = `Open AnyDesk · ${last}`;
+        link.setAttribute('aria-label', `Connect to ${row.computer_name} with AnyDesk, ${address}. ${last}`);
+    } else {
+        link.title = demoMode ? `Example address (demo only) · ${last}` : `Unrecognised AnyDesk address · ${last}`;
+    }
+    td.append(link);
+    let warning = '';
+    if (!valid) warning = 'Invalid address';
+    else if (age == null) warning = 'Unverified';
+    else if (age > 300) warning = `Last reported ${duration(age)} ago`;
+    else if (age < -120) warning = 'Clock ahead';
+    if (warning) td.append(el('span', warning, 'small anydesk-warning'));
+    return td;
+}
 function drawTable() {
     const body = $('computers'); body.replaceChildren();
-    if (!rows.length) { const tr = el('tr'), td = el('td', 'No computers have reported.'); td.colSpan = 8; tr.append(td); body.append(tr); }
+    if (!rows.length) { const tr = el('tr'), td = el('td', 'No computers have reported.'); td.colSpan = 9; tr.append(td); body.append(tr); }
     for (const r of rows) {
         const tr = el('tr'); tr.dataset.computerName = r.computer_name;
         if (r.computer_name === selected) tr.className = 'selected';
@@ -54,7 +80,7 @@ function drawTable() {
         if (r.reasons.length) status.append(el('span', r.reasons.join('; '), 'small'));
         const cpu = el('td'); cpu.append(el('strong', r.cpu_percent == null ? '—' : `${fmt(r.cpu_percent)}%`));
         const last = el('td'); last.append(el('strong', duration(r.age_seconds)), el('span', time(r.ts, true), 'small'));
-        tr.append(nameCell, status, cpu,
+        tr.append(nameCell, anydeskCell(r), status, cpu,
             metric(r.memory_available_bytes,r.memory_total_bytes,r.ram_free_percent,'ram'),
             metric(r.disk_free_bytes,r.disk_total_bytes,r.disk_free_percent,'disk'),
             metric(r.swap_used_bytes,r.swap_total_bytes,r.swap_used_percent,'swap'),
@@ -77,7 +103,7 @@ function choose(name) {
 async function refresh() {
     if (busy) return; busy = true; $('refresh').disabled = true;
     try {
-        const data = await request({api:'overview'}); rows = data.computers; zone = data.timezone;
+        const data = await request({api:'overview'}); rows = data.computers; zone = data.timezone; demoMode = data.demo;
         $('demo').hidden = !data.demo; $('error').hidden = true;
         $('description-warning').textContent = data.description_warning || '';
         $('description-warning').hidden = !data.description_warning;
