@@ -38,9 +38,10 @@ function drawTable() {
     const body = $('computers'); body.replaceChildren();
     if (!rows.length) { const tr = el('tr'), td = el('td', 'No computers have reported.'); td.colSpan = 8; tr.append(td); body.append(tr); }
     for (const r of rows) {
-        const tr = el('tr'); if (r.computer_name === selected) tr.className = 'selected';
+        const tr = el('tr'); tr.dataset.computerName = r.computer_name;
+        if (r.computer_name === selected) tr.className = 'selected';
         const name = el('button', r.computer_name, 'name'); name.type = 'button';
-        name.addEventListener('click', () => { choose(r.computer_name); $('details').scrollIntoView({block: 'nearest'}); });
+        name.addEventListener('click', () => choose(r.computer_name));
         const nameCell = el('td'); nameCell.append(name);
         const status = el('td'); status.append(el('span', labels[r.status] || 'Unknown', `status ${r.status}`));
         if (r.reasons.length) status.append(el('span', r.reasons.join('; '), 'small'));
@@ -60,7 +61,11 @@ async function request(params, signal) {
     return data;
 }
 function choose(name) {
-    selected = name; $('computer').value = name; drawTable(); loadHistory(true);
+    selected = name; $('computer').value = name;
+    for (const tr of $('computers').rows) {
+        tr.classList.toggle('selected', tr.dataset.computerName === selected);
+    }
+    loadHistory(true);
 }
 async function refresh() {
     if (busy) return; busy = true; $('refresh').disabled = true;
@@ -97,8 +102,14 @@ function chart(data, key, title, unit, aggregate) {
     const valid = data.points.filter(p => p[key] != null && Number.isFinite(p[key]));
     const last = valid.at(-1);
     card.append(el('div',last ? `${fmt(last[key])} ${unit}` : '—','value'),el('p',aggregate,'caption'));
-    if (!valid.length) {card.append(el('p','No measurements in this range.','empty'));return card;}
     const W=620,H=205,L=61,R=15,T=12,B=35, pw=W-L-R, ph=H-T-B;
+    if (!valid.length) {
+        // Keep the same plot footprint when the selected range has no data.
+        const svg = svgEl('svg', {viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':`${title}: no measurements`});
+        svg.append(svgEl('text',{x:W/2,y:H/2,'text-anchor':'middle',class:'axis'},'No measurements in this range.'));
+        card.append(svg,el('p','','readout'));
+        return card;
+    }
     const vals=valid.map(p=>p[key]); let lo=Math.min(...vals),hi=Math.max(...vals);
     if (key === 'cpu') {lo=0;hi=100;} else {const pad=Math.max((hi-lo)*0.12,hi*0.015,0.01);lo=Math.max(0,lo-pad);hi+=pad;}
     const x=t=>L+Math.max(0,Math.min(1,(t-data.start)/(data.end-data.start)))*pw;
@@ -127,17 +138,41 @@ function chart(data, key, title, unit, aggregate) {
     svg.addEventListener('pointerleave',()=>{cursor.setAttribute('visibility','hidden');readout.textContent='Hover over the plot for a value.';});
     card.append(svg,readout);return card;
 }
-async function loadHistory(clear = false) {
+async function loadHistory(selectionChanged = false) {
     historyRequest?.abort(); $('history-error').hidden = true;
     const charts = $('charts');
-    if (!selected) {charts.replaceChildren(el('p','No computer selected.','empty'));$('history-note').textContent='Select a computer to explore its measurements.';return;}
-    if (clear) {charts.replaceChildren(el('p','Loading history…','empty'));$('history-note').textContent='Loading history…';}
-    const controller=new AbortController();historyRequest=controller;
+    const note = $('history-note');
+    const name = selected, range = $('range').value;
+    if (!name) {
+        historyRequest = null; charts.removeAttribute('aria-busy');
+        charts.replaceChildren(el('p','No computer selected.','empty'));
+        note.textContent = 'Select a computer to explore its measurements.';
+        return;
+    }
+    // Keep existing charts mounted while loading so the page does not collapse.
+    const hasPlots = charts.querySelector('.chart') !== null;
+    charts.setAttribute('aria-busy','true');
+    if (selectionChanged || !hasPlots) {
+        note.textContent = hasPlots ? 'Loading history… Previous plots shown.' : 'Loading history…';
+    }
+    const controller = new AbortController(); historyRequest = controller;
     try {
-        const data=await request({api:'history',computer:selected,range:$('range').value},controller.signal);
-        if(controller.signal.aborted)return;
-        $('history-note').textContent=`${selected} · ${data.bucket/60}-min buckets · ${zone}`;
-        charts.replaceChildren(chart(data,'cpu','CPU utilisation','%','Mean per bucket'),chart(data,'ram','Available RAM','GiB','Minimum per bucket'),chart(data,'disk','Free disk space','GiB','Minimum per bucket'),chart(data,'swap','Swap used','GiB','Maximum per bucket'));
-    } catch(e) {if(e.name==='AbortError')return;$('history-error').textContent='History could not be loaded.';$('history-error').hidden=false;}
+        const data = await request({api:'history',computer:name,range},controller.signal);
+        if (controller.signal.aborted) return;
+        const nextCharts = [chart(data,'cpu','CPU utilisation','%','Mean per bucket'),
+            chart(data,'ram','Available RAM','GiB','Minimum per bucket'),
+            chart(data,'disk','Free disk space','GiB','Minimum per bucket'),
+            chart(data,'swap','Swap used','GiB','Maximum per bucket')];
+        charts.replaceChildren(...nextCharts);
+        note.textContent = `${name} · ${data.bucket/60}-min buckets · ${zone}`;
+    } catch (e) {
+        if (controller.signal.aborted || e.name === 'AbortError') return;
+        note.textContent = hasPlots ? 'History unavailable. Previous plots shown.' : 'History unavailable.';
+        $('history-error').textContent = 'History could not be loaded.'; $('history-error').hidden = false;
+    } finally {
+        if (historyRequest === controller) {
+            historyRequest = null; charts.removeAttribute('aria-busy');
+        }
+    }
 }
 $('refresh').addEventListener('click',refresh);$('computer').addEventListener('change',e=>choose(e.target.value));$('range').addEventListener('change',()=>loadHistory(true));refresh();setInterval(refresh,60000);
