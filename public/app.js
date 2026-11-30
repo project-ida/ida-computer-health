@@ -115,7 +115,11 @@ async function refresh() {
         $('updated').textContent = `Updated ${time(data.server_time)} · ${zone}`;
         const select = $('computer'); select.replaceChildren();
         if (!rows.length) select.append(new Option('No computers', ''));
-        for (const r of rows) select.append(new Option(r.computer_name,r.computer_name));
+        for (const r of rows) {
+            const description = typeof r.description === 'string' ? r.description.trim() : '';
+            const label = description ? `${r.computer_name} — ${description}` : r.computer_name;
+            select.append(new Option(label, r.computer_name));
+        }
         select.disabled = !rows.length;
         const previous = selected;
         if (!rows.some(r => r.computer_name === selected)) selected = rows[0]?.computer_name || '';
