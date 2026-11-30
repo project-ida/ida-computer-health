@@ -51,6 +51,29 @@ Not reporting indicates missing telemetry; the computer may still be running. It
 
 Select a computer to explore its history over the last hour, 24 hours, seven days or 30 days. The plots use mean CPU, minimum available RAM and free disk space, and maximum swap used per time bucket. The bucket widths are 1, 2, 15 and 60 minutes respectively. Missing buckets are left as gaps. All queries are read-only.
 
+### Optional computer descriptions
+
+On the first successful database refresh, the dashboard creates
+`computer_descriptions.json` in the repository root. New computer names are
+added with empty descriptions on subsequent refreshes. Edit the file to add
+short descriptions, for example:
+
+```json
+{
+    "computer-01": "Temperature monitoring",
+    "computer-02": ""
+}
+```
+
+Non-empty descriptions appear in grey below the computer name in the overview.
+Changes appear on the next refresh. Existing descriptions are preserved even
+when a computer stops reporting; old entries can be removed manually. All
+computers discovered in the database are added, even if the dashboard displays
+only a selection. The file is gitignored and is outside the web root. Demo mode
+does not read or update it. If it is invalid or cannot be written, monitoring
+continues and the overview shows a description-file warning. The directory
+must be writable by the PHP process for automatic additions.
+
 ### Optional computer selection
 
 To display only particular computers, copy `config.example.php` to `config.local.php` and set the `computers` array to their names. An empty array (or no configuration file) displays all discovered computers. Explicitly selected computers remain visible as not reporting even if they have never reported or their measurements have expired. This selection is a display preference, not an access-control mechanism.

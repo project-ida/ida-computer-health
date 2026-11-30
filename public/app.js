@@ -47,6 +47,9 @@ function drawTable() {
             $('details').scrollIntoView({block: 'start', behavior: reducedMotion ? 'instant' : 'smooth'});
         });
         const nameCell = el('td'); nameCell.append(name);
+        if (typeof r.description === 'string' && r.description.trim()) {
+            nameCell.append(el('span', r.description, 'small computer-description'));
+        }
         const status = el('td'); status.append(el('span', labels[r.status] || 'Unknown', `status ${r.status}`));
         if (r.reasons.length) status.append(el('span', r.reasons.join('; '), 'small'));
         const cpu = el('td'); cpu.append(el('strong', r.cpu_percent == null ? '—' : `${fmt(r.cpu_percent)}%`));
@@ -76,6 +79,8 @@ async function refresh() {
     try {
         const data = await request({api:'overview'}); rows = data.computers; zone = data.timezone;
         $('demo').hidden = !data.demo; $('error').hidden = true;
+        $('description-warning').textContent = data.description_warning || '';
+        $('description-warning').hidden = !data.description_warning;
         const missing = rows.filter(r => r.status === 'missing').length;
         $('reporting').textContent = `${rows.length-missing} / ${rows.length}`;
         $('healthy').textContent = rows.filter(r => r.status === 'healthy').length;

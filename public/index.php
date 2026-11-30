@@ -42,7 +42,7 @@ if (isset($_GET['api'])) {
         if (!is_string($zone)) throw new RuntimeException('Invalid display timezone');
         new DateTimeZone($zone);
         if ($api === 'overview') {
-            $data = ['computers' => $demo ? demo_latest($now) : latest($db, $selected, $now)];
+            $data = ['computers' => $demo ? demo_latest($now) : latest($db, [], $now)];
         } else {
             [$duration, $bucket] = WINDOWS[$range];
             $start = $now - $duration;
@@ -50,6 +50,13 @@ if (isset($_GET['api'])) {
                 'points' => $demo ? demo_history($name, $start, $now, $bucket) : history($db, $name, $start, $now, $bucket)];
         }
         if ($db) $db->commit();
+        if ($api === 'overview' && !$demo) {
+            // Discover descriptions from all database computers, independent of the display filter.
+            [$descriptions, $warning] = sync_descriptions(dirname(__DIR__) . '/computer_descriptions.json',
+                array_column($data['computers'], 'computer_name'));
+            $data['computers'] = add_descriptions(select_computers($data['computers'], $selected, $now), $descriptions);
+            $data['description_warning'] = $warning;
+        }
         echo json_encode($data + ['server_time' => $now, 'timezone' => $zone, 'demo' => $demo], JSON_THROW_ON_ERROR);
     } catch (SetupException $error) {
         http_response_code(503); echo json_encode(['error' => $error->getMessage()]);
@@ -92,6 +99,7 @@ header('Content-Type: text/html; charset=utf-8');
     <tbody id="computers"><tr><td colspan="8">Loading measurements…</td></tr></tbody>
   </table></div>
   <p class="footnote">RAM and disk: remaining capacity. Stale rows show the last known values.</p>
+  <p id="description-warning" class="footnote" role="status" hidden></p>
 </section>
 <section class="panel" id="details">
   <div class="heading detail-head"><div><h2>History</h2><p id="history-note">Select a computer to explore its measurements.</p></div>

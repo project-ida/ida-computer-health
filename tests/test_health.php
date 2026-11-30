@@ -59,4 +59,35 @@ check(count(select_computers($all, [], $now)) === 5, 'automatic computer discove
 $subset = select_computers($all, ['computer-02','never-reported'], $now);
 check(count($subset) === 2 && $subset[0]['computer_name'] === 'computer-02' &&
     $subset[1]['status'] === 'missing', 'computer selection with missing computer');
+$folder = sys_get_temp_dir() . '/ida-descriptions-' . bin2hex(random_bytes(8));
+check(mkdir($folder, 0700), 'create description test directory');
+$path = $folder . '/computer_descriptions.json';
+try {
+    [$descriptions, $warning] = sync_descriptions($path, ['computer-01', 'computer-02']);
+    check($warning === null && is_file($path), 'create descriptions file');
+    check($descriptions->{'computer-01'} === '' && $descriptions->{'computer-02'} === '', 'blank initial descriptions');
+    $raw = '{"computer-01":"Temperature & humidity","retired":"Preserve me","0":"Numeric name"}';
+    file_put_contents($path, $raw);
+    [$descriptions, $warning] = sync_descriptions($path, ['computer-01']);
+    check($warning === null && file_get_contents($path) === $raw, 'no rewrite when unchanged');
+    [$descriptions, $warning] = sync_descriptions($path, ['computer-01', 'computer-03']);
+    check($warning === null && $descriptions->{'computer-01'} === 'Temperature & humidity' &&
+        $descriptions->retired === 'Preserve me' && $descriptions->{'0'} === 'Numeric name' &&
+        $descriptions->{'computer-03'} === '', 'merge new names and preserve all existing descriptions');
+    $display = add_descriptions([['computer_name'=>'computer-01'],['computer_name'=>'unlisted']], $descriptions);
+    check($display[0]['description'] === 'Temperature & humidity' && $display[1]['description'] === '', 'attach optional descriptions');
+    foreach (['{bad json', '[]', '{"computer-01":42}'] as $invalid) {
+        file_put_contents($path, $invalid);
+        [$descriptions, $warning] = sync_descriptions($path, ['computer-04']);
+        check($warning !== null && file_get_contents($path) === $invalid, 'invalid file preserved');
+    }
+    unlink($path);
+    [$descriptions, $warning] = sync_descriptions($path, []);
+    check($warning === null && trim(file_get_contents($path)) === '{}', 'empty object with no discovered computers');
+    [$descriptions, $warning] = sync_descriptions($folder . '/missing/desc.json', ['computer-01']);
+    check($warning !== null, 'unwritable location does not throw');
+} finally {
+    foreach (glob($folder . '/*') as $file) unlink($file);
+    rmdir($folder);
+}
 echo "Health tests passed\n";

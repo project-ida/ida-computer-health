@@ -165,6 +165,87 @@ SQL;
     return select_computers($rows, $selected, $now);
 }
 
+// A missing file is an empty description map. Never rewrite malformed JSON.
+function read_descriptions(string $path): array {
+    clearstatcache(true, $path);
+    if (!file_exists($path) && !is_link($path)) return [new stdClass(), null];
+    $raw = @file_get_contents($path);
+    if ($raw === false) throw new RuntimeException('Cannot read computer_descriptions.json.');
+    try {
+        $map = json_decode($raw, false, 512, JSON_THROW_ON_ERROR);
+    } catch (JsonException $e) {
+        throw new RuntimeException('Invalid JSON in computer_descriptions.json.');
+    }
+    if (!$map instanceof stdClass) {
+        throw new RuntimeException('computer_descriptions.json must be an object mapping computer names to strings.');
+    }
+    foreach ($map as $description) {
+        if (!is_string($description)) {
+            throw new RuntimeException('All computer descriptions must be strings.');
+        }
+    }
+    return [$map, $raw];
+}
+
+// Synchronise only missing keys. Retain descriptions for computers no longer reporting.
+// Failure to read or write the optional file must not prevent monitoring.
+function sync_descriptions(string $path, array $names): array {
+    $map = new stdClass();
+    $lock = null;
+    $temp = null;
+    try {
+        [$map, $raw] = read_descriptions($path);
+        $needsWrite = $raw === null;
+        foreach ($names as $name) {
+            if (!property_exists($map, $name)) $needsWrite = true;
+        }
+        if (!$needsWrite) return [$map, null];
+
+        // Serialise dashboard writers; use a separate lock because the JSON is replaced atomically.
+        $lock = @fopen($path . '.lock', 'c');
+        if ($lock === false) throw new RuntimeException('Cannot update computer_descriptions.json. Check directory permissions.');
+        if (!flock($lock, LOCK_EX | LOCK_NB)) return [$map, null];
+        // Re-read after locking so a concurrent request or completed manual edit is preserved.
+        [$map, $raw] = read_descriptions($path);
+        $changed = $raw === null;
+        foreach ($names as $name) {
+            if (!property_exists($map, $name)) {
+                $map->{$name} = '';
+                $changed = true;
+            }
+        }
+        if (!$changed) return [$map, null];
+        $json = json_encode($map, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+        $temp = @tempnam(dirname($path), '.computer-descriptions-');
+        if ($temp === false || dirname($temp) !== dirname($path) ||
+            @file_put_contents($temp, $json) !== strlen($json)) {
+            throw new RuntimeException('Cannot update computer_descriptions.json. Check directory permissions.');
+        }
+        // If an editor saved during this update, defer the merge to the next refresh.
+        [$current, $currentRaw] = read_descriptions($path);
+        if ($currentRaw !== $raw) return [$current, null];
+        if (!@rename($temp, $path)) {
+            throw new RuntimeException('Cannot update computer_descriptions.json. Check directory permissions.');
+        }
+        $temp = null;
+        return [$map, null];
+    } catch (Throwable $error) {
+        return [$map, $error instanceof JsonException ? 'Cannot encode computer descriptions.' :
+            ($error instanceof RuntimeException ? $error->getMessage() : 'Computer descriptions unavailable.')];
+    } finally {
+        if (is_string($temp)) @unlink($temp);
+        if (is_resource($lock)) fclose($lock);
+    }
+}
+
+function add_descriptions(array $rows, stdClass $map): array {
+    foreach ($rows as &$row) {
+        $row['description'] = $map->{$row['computer_name']} ?? '';
+    }
+    unset($row);
+    return $rows;
+}
+
 function history(PDO $db, string $computer, int $start, int $end, int $bucket): array {
     $sql = <<<'SQL'
 SELECT EXTRACT(EPOCH FROM date_bin(CAST(:width AS interval), time,

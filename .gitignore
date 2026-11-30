@@ -7,3 +7,8 @@
 
 # Track only the example credentials file.
 !/psql_credentials.example.py
+
+# Local computer descriptions and atomic update files.
+/computer_descriptions.json
+/computer_descriptions.json.lock
+/.computer-descriptions-*
