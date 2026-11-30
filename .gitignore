@@ -4,3 +4,6 @@
 *.log
 *.htpasswd
 *_credentials*
+
+# Track only the example credentials file.
+!/psql_credentials.example.py

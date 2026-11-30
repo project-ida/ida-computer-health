@@ -27,4 +27,36 @@ foreach (WINDOWS as [$seconds,$bucket]) {
     check(count($points)>0 && count($points)<=721,'bounded demo history');
     check($points[0]['ts']<=$now && $points[count($points)-1]['ts']<=$now,'history time bound');
 }
+$fixture = tempnam(sys_get_temp_dir(), 'ida-health-');
+try {
+    file_put_contents($fixture, <<<'CREDENTIALS'
+# Example credentials (synthetic)
+PGHOST = "localhost"
+PGPORT = '5432' # quoted port also supported
+PGDATABASE = 'example_db'
+PGUSER = "example_user"
+PGPASSWORD = 'a#b; c\'d\\e' # comment
+CREDENTIALS);
+    $config = read_credentials($fixture);
+    check($config['dsn'] === 'pgsql:host=localhost;port=5432;dbname=example_db;connect_timeout=3', 'credentials DSN');
+    check($config['user'] === 'example_user', 'credentials user');
+    check($config['password'] === "a#b; c'd\\e", 'password quoting');
+    file_put_contents($fixture, "PGHOST = 'localhost'\n");
+    try { read_credentials($fixture); check(false, 'missing credentials rejected'); }
+    catch (SetupException $e) { check(str_contains($e->getMessage(), 'PGPORT'), 'missing field message'); }
+    file_put_contents($fixture, "PGHOST = os.getenv('PGHOST')\n");
+    try { read_credentials($fixture); check(false, 'nonliteral credentials rejected'); }
+    catch (SetupException $e) { check(str_contains($e->getMessage(), 'literal assignments'), 'literal assignment message'); }
+} finally { unlink($fixture); }
+check(request_allowed('cli-server', ['REMOTE_ADDR'=>'127.0.0.1','HTTP_HOST'=>'localhost:8080']), 'localhost allowed');
+check(request_allowed('cli-server', ['REMOTE_ADDR'=>'::1','HTTP_HOST'=>'[::1]:8080']), 'IPv6 localhost allowed');
+check(!request_allowed('cli-server', ['REMOTE_ADDR'=>'192.0.2.1','HTTP_HOST'=>'localhost:8080']), 'remote blocked');
+check(!request_allowed('cli-server', ['REMOTE_ADDR'=>'127.0.0.1','HTTP_HOST'=>'example.org']), 'unexpected Host blocked');
+check(!request_allowed('apache2handler', []), 'unauthenticated Apache blocked');
+check(request_allowed('apache2handler', ['REMOTE_USER'=>'example']), 'authenticated Apache allowed');
+$all = demo_latest($now);
+check(count(select_computers($all, [], $now)) === 5, 'automatic computer discovery');
+$subset = select_computers($all, ['computer-02','never-reported'], $now);
+check(count($subset) === 2 && $subset[0]['computer_name'] === 'computer-02' &&
+    $subset[1]['status'] === 'missing', 'computer selection with missing computer');
 echo "Health tests passed\n";

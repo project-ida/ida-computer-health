@@ -1,16 +1,21 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../src/health.php';
+ini_set('display_errors', '0');
 
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
 header("Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
 $demo = PHP_SAPI === 'cli-server' && getenv('IDA_HEALTH_DEMO') === '1';
-// Apache authentication must protect the directory and all its endpoints.
-if (!$demo && empty($_SERVER['REMOTE_USER'])) {
+// Local development uses loopback; web-server deployments require authentication.
+if (!request_allowed(PHP_SAPI, $_SERVER)) {
     http_response_code(403); header('Content-Type: text/plain; charset=utf-8');
-    exit('Authentication required.');
+    exit('Local access or authentication required.');
+}
+// The PHP development server falls back to index.php for missing paths.
+if (PHP_SAPI === 'cli-server' && !in_array(parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH), ['/', '/index.php'], true)) {
+    http_response_code(404); exit;
 }
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
     http_response_code(405); header('Allow: GET'); exit;
@@ -28,12 +33,16 @@ if (isset($_GET['api'])) {
     $now = time();
     try {
         $config = $demo ? [] : settings();
+        $selected = $config['computers'] ?? [];
+        if ($api === 'history' && $selected !== [] && !in_array($name, $selected, true)) {
+            http_response_code(404); echo json_encode(['error' => 'Computer not in the dashboard selection.']); exit;
+        }
         $db = $demo ? null : database($config);
-        $zone = $config['display_timezone'] ?? ($demo ? 'UTC' : $db->query('SHOW timezone')->fetchColumn());
+        $zone = $demo ? 'UTC' : $db->query('SHOW timezone')->fetchColumn();
         if (!is_string($zone)) throw new RuntimeException('Invalid display timezone');
         new DateTimeZone($zone);
         if ($api === 'overview') {
-            $data = ['computers' => $demo ? demo_latest($now) : latest($db, $config['expected_computers'] ?? [], $now)];
+            $data = ['computers' => $demo ? demo_latest($now) : latest($db, $selected, $now)];
         } else {
             [$duration, $bucket] = WINDOWS[$range];
             $start = $now - $duration;
@@ -42,10 +51,12 @@ if (isset($_GET['api'])) {
         }
         if ($db) $db->commit();
         echo json_encode($data + ['server_time' => $now, 'timezone' => $zone, 'demo' => $demo], JSON_THROW_ON_ERROR);
+    } catch (SetupException $error) {
+        http_response_code(503); echo json_encode(['error' => $error->getMessage()]);
     } catch (Throwable $error) {
         // Never expose database error strings, connection details or credentials.
         error_log('Computer health API failed: ' . get_class($error));
-        http_response_code(503); echo json_encode(['error' => 'Monitoring data unavailable. Check the server configuration.']);
+        http_response_code(503); echo json_encode(['error' => 'Monitoring data unavailable. Check the database connection and computer_health table.']);
     }
     exit;
 }

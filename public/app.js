@@ -55,8 +55,9 @@ function drawTable() {
 }
 async function request(params, signal) {
     const res = await fetch('?' + new URLSearchParams(params), {cache:'no-store', signal});
-    if (!res.ok) throw new Error(`Request failed (${res.status})`);
-    return res.json();
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data) throw new Error(data?.error || `Request failed (${res.status})`);
+    return data;
 }
 function choose(name) {
     selected = name; $('computer').value = name; drawTable(); loadHistory(true);
@@ -80,7 +81,7 @@ async function refresh() {
         if (!rows.some(r => r.computer_name === selected)) selected = rows[0]?.computer_name || '';
         select.value = selected; drawTable(); await loadHistory(previous !== selected);
     } catch (error) {
-        $('error').textContent = 'Refresh failed. Displayed values, if any, are from the last successful refresh.';
+        $('error').textContent = `${error.message} Displayed values, if any, are from the last successful refresh.`;
         $('error').hidden = false;
     } finally { busy = false; $('refresh').disabled = false; }
 }

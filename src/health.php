@@ -4,17 +4,84 @@ declare(strict_types=1);
 const GIB = 1073741824;
 const WINDOWS = ['1h' => [3600, 60], '24h' => [86400, 120], '7d' => [604800, 900], '30d' => [2592000, 3600]];
 
-function settings(): array {
-    $path = getenv('IDA_HEALTH_CONFIG') ?: '/etc/ida-computer-health/config.php';
-    if (!is_file($path)) throw new RuntimeException('Configuration missing');
-    $config = require $path;
-    if (!is_array($config) || empty($config['dsn']) || empty($config['user'])) {
-        throw new RuntimeException('Invalid database configuration');
+class SetupException extends RuntimeException {}
+
+// Read literal assignments in the shared Python credentials format without executing code.
+function read_credentials(string $path): array {
+    $lines = @file($path, FILE_IGNORE_NEW_LINES);
+    if ($lines === false) {
+        throw new SetupException('Cannot read psql_credentials.py. Place it in the repository root.');
     }
+    $keys = ['PGHOST', 'PGPORT', 'PGDATABASE', 'PGUSER', 'PGPASSWORD'];
+    $pattern = <<<'REGEX'
+~^\s*(PGHOST|PGPORT|PGDATABASE|PGUSER|PGPASSWORD)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([0-9]+))\s*(?:\#.*)?$~D
+REGEX;
+    $values = [];
+    foreach ($lines as $line) {
+        if (!preg_match('/^\s*(PGHOST|PGPORT|PGDATABASE|PGUSER|PGPASSWORD)\b/', $line)) continue;
+        if (!preg_match($pattern, $line, $m, PREG_UNMATCHED_AS_NULL)) {
+            throw new SetupException('Use literal assignments in psql_credentials.py (quoted strings and an integer port).');
+        }
+        if ($m[4] !== null) {
+            if ($m[1] !== 'PGPORT') throw new SetupException('Quote string values in psql_credentials.py.');
+            $value = $m[4];
+        } else {
+            $value = preg_replace_callback('/\\\\(.)/s', static function ($escape) {
+                return match ($escape[1]) {
+                    '\\' => '\\', '"' => '"', "'" => "'",
+                    'n' => "\n", 'r' => "\r", 't' => "\t",
+                    'a' => "\x07", 'b' => "\x08", 'f' => "\x0c", 'v' => "\x0b",
+                    'x', 'u', 'U', 'N', '0', '1', '2', '3', '4', '5', '6', '7' =>
+                        throw new SetupException('Use ordinary quoted strings in psql_credentials.py, not numeric or Unicode escapes.'),
+                    default => $escape[0],
+                };
+            }, $m[2] ?? $m[3]);
+        }
+        $values[$m[1]] = $value;
+    }
+    foreach ($keys as $key) {
+        if (!array_key_exists($key, $values) || ($key !== 'PGPASSWORD' && $values[$key] === '') ||
+            str_contains($values[$key], "\0")) {
+            throw new SetupException("Missing or invalid $key in psql_credentials.py.");
+        }
+    }
+    $port = filter_var($values['PGPORT'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]);
+    if ($port === false) throw new SetupException('PGPORT must be an integer from 1 to 65535.');
+    // The PDO PostgreSQL DSN is semicolon-delimited; prevent accidental extra options.
+    foreach (['PGHOST', 'PGDATABASE'] as $key) {
+        if (preg_match('/[;\r\n]/', $values[$key])) throw new SetupException("Invalid $key in psql_credentials.py.");
+    }
+    return ['dsn' => 'pgsql:host=' . $values['PGHOST'] . ';port=' . $port .
+        ';dbname=' . $values['PGDATABASE'] . ';connect_timeout=3',
+        'user' => $values['PGUSER'], 'password' => $values['PGPASSWORD']];
+}
+
+function settings(): array {
+    $root = dirname(__DIR__);
+    $config = read_credentials(getenv('IDA_HEALTH_CREDENTIALS') ?: $root . '/psql_credentials.py');
+    $path = getenv('IDA_HEALTH_CONFIG') ?: $root . '/config.local.php';
+    $options = is_file($path) ? require $path : [];
+    $computers = is_array($options) ? ($options['computers'] ?? []) : null;
+    if (!is_array($computers) || !array_is_list($computers) ||
+        count(array_filter($computers, static fn($name) => is_string($name) && $name !== '' &&
+            strlen($name) <= 256 && !str_contains($name, "\0"))) !== count($computers)) {
+        throw new SetupException('config.local.php must contain a list of computer names.');
+    }
+    $config['computers'] = $computers;
     return $config;
 }
 
+function request_allowed(string $sapi, array $server): bool {
+    if ($sapi !== 'cli-server') return !empty($server['REMOTE_USER']);
+    // Do not trust forwarded headers; reject non-loopback clients and DNS rebinding.
+    return in_array($server['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true) &&
+        preg_match('/^(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]+)?$/iD', $server['HTTP_HOST'] ?? '') === 1;
+}
+
 function database(array $config): PDO {
+    if (!in_array('pgsql', PDO::getAvailableDrivers(), true)) {
+        throw new SetupException('The PDO PostgreSQL driver is missing. Install php-pgsql.');
+    }
     $db = new PDO($config['dsn'], $config['user'], $config['password'] ?? '', [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_EMULATE_PREPARES => false,
@@ -72,7 +139,20 @@ function health_row(array $row, int $now): array {
     return $row;
 }
 
-function latest(PDO $db, array $expected, int $now): array {
+// An empty selection discovers all computers; an explicit selection also retains never-seen ones.
+function select_computers(array $rows, array $selected, int $now): array {
+    if ($selected !== []) {
+        $byName = array_column($rows, null, 'computer_name');
+        $rows = [];
+        foreach (array_unique($selected) as $name) {
+            $rows[] = $byName[$name] ?? health_row(['computer_name' => $name], $now);
+        }
+    }
+    usort($rows, fn($a, $b) => strnatcasecmp($a['computer_name'], $b['computer_name']));
+    return $rows;
+}
+
+function latest(PDO $db, array $selected, int $now): array {
     $sql = <<<'SQL'
 SELECT DISTINCT ON (computer_name) computer_name,
     EXTRACT(EPOCH FROM time) AS ts, EXTRACT(EPOCH FROM boot_time) AS boot_ts,
@@ -81,18 +161,8 @@ SELECT DISTINCT ON (computer_name) computer_name,
 FROM public.computer_health
 ORDER BY computer_name, time DESC
 SQL;
-    $rows = [];
-    foreach ($db->query($sql)->fetchAll(PDO::FETCH_ASSOC) as $row) {
-        $rows[$row['computer_name']] = health_row($row, $now);
-    }
-    foreach ($expected as $name) {
-        if (is_string($name) && $name !== '' && !isset($rows[$name])) {
-            $rows[$name] = health_row(['computer_name' => $name], $now);
-        }
-    }
-    $rows = array_values($rows);
-    usort($rows, fn($a, $b) => strnatcasecmp($a['computer_name'], $b['computer_name']));
-    return $rows;
+    $rows = array_map(fn($row) => health_row($row, $now), $db->query($sql)->fetchAll(PDO::FETCH_ASSOC));
+    return select_computers($rows, $selected, $now);
 }
 
 function history(PDO $db, string $computer, int $start, int $end, int $bucket): array {
