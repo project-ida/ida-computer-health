@@ -1,6 +1,6 @@
 # IDA Computer Health
 
-A read-only dashboard for monitoring computers reporting system metrics to PostgreSQL/TimescaleDB. It shows the latest measurements for each computer and historical plots of CPU utilisation, available RAM, free disk space and swap usage.
+A dashboard for monitoring computers reporting system metrics to PostgreSQL/TimescaleDB. It shows the latest measurements for each computer and historical plots of CPU utilisation, available RAM, free disk space and swap usage.
 
 ## Getting started
 
@@ -18,7 +18,7 @@ git clone https://github.com/project-ida/ida-computer-health.git
 cd ida-computer-health
 ```
 
-Copy your existing `psql_credentials.py` into the root of the repository, beside this README. Alternatively, copy `psql_credentials.example.py` to `psql_credentials.py` and fill in the connection settings. The credentials file is gitignored. Use the standard five literal Python assignments with single- or double-quoted strings and an integer (or quoted integer) port. The application reads these values without executing Python. The database must contain `public.computer_health`. The dashboard also reads descriptions and AnyDesk addresses from `public.computers` (`computer_name`, `description`, `anydesk_address`, `anydesk_updated_at`). The configured account must have read access to both tables for full functionality.
+Copy your existing `psql_credentials.py` into the root of the repository, beside this README. Alternatively, copy `psql_credentials.example.py` to `psql_credentials.py` and fill in the connection settings. The credentials file is gitignored. Use the standard five literal Python assignments with single- or double-quoted strings and an integer (or quoted integer) port. The application reads these values without executing Python. The database must contain `public.computer_health`. The dashboard also reads descriptions and AnyDesk addresses from `public.computers` (`computer_name`, `description`, `anydesk_address`, `anydesk_updated_at`). The configured account must have read access to both tables and permission to insert computer names/descriptions and update descriptions in `computers` to use the editor.
 
 Start the local server:
 
@@ -49,11 +49,20 @@ The overview shows CPU utilisation, available RAM, free disk space, swap usage, 
 
 Not reporting indicates missing telemetry; the computer may still be running. Its last known values remain visible while retained in the database. CPU and swap are displayed for diagnosis without triggering warnings.
 
-Select a computer to explore its history over the last hour, 24 hours, seven days or 30 days. The plots use mean CPU, minimum available RAM and free disk space, and maximum swap used per time bucket. The bucket widths are 1, 2, 15 and 60 minutes respectively. Missing buckets are left as gaps. All queries are read-only.
+Select a computer to explore its history over the last hour, 24 hours, seven days or 30 days. The plots use mean CPU, minimum available RAM and free disk space, and maximum swap used per time bucket. The bucket widths are 1, 2, 15 and 60 minutes respectively. Missing buckets are left as gaps. Monitoring queries use read-only transactions.
 
 ### Computer descriptions and AnyDesk
 
-Descriptions from `computers.description` appear in grey below the computer name.
+Descriptions from `computers.description` appear in grey below the computer name
+and alongside the name in the history selector. Click the pencil beside a
+computer to edit its database description. Save to update the description, or
+Cancel to discard changes. An empty description is allowed. All authenticated
+dashboard users (or local users in localhost mode) can edit descriptions;
+demo mode disables editing. The editor updates only the description, leaving
+AnyDesk and health data unchanged. A concurrent change is detected and must
+be refreshed before editing again. If a local JSON override is active, the
+editor displays the database value and indicates that the override remains in
+use. Automatic refresh pauses while the editor is open.
 The AnyDesk column displays the last reported address. Clicking a valid address
 opens the standard AnyDesk client on the computer running the browser, if the
 client and its URL handler are installed. Normal AnyDesk authentication still

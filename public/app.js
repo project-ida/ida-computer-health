@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 const GIB = 1073741824;
 const labels = {healthy: 'Healthy', warning: 'Warning', critical: 'Critical', missing: 'Not reporting'};
 let rows = [], zone = 'UTC', selected = '', busy = false, historyRequest = null, demoMode = false;
+let editing = null, saving = false, editVersion = 0;
 const fmt = (n, digits = 1) => n == null ? '—' : Number(n).toLocaleString('en-GB', {maximumFractionDigits: digits});
 const time = (n, short = false) => n == null ? '—' : new Intl.DateTimeFormat('en-GB', {
     timeZone: zone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -72,7 +73,16 @@ function drawTable() {
             const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
             $('details').scrollIntoView({block: 'start', behavior: reducedMotion ? 'instant' : 'smooth'});
         });
-        const nameCell = el('td'); nameCell.append(name);
+        const nameCell = el('td');
+        const nameLine = el('div', null, 'computer-name-line'); nameLine.append(name);
+        if (!demoMode) {
+            const edit = el('button', null, 'edit-description'); edit.type = 'button';
+            edit.title = 'Edit description'; edit.setAttribute('aria-label', `Edit description for ${r.computer_name}`);
+            const pencil = svgEl('svg', {viewBox:'0 0 24 24',width:14,height:14,fill:'none',stroke:'currentColor','stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'});
+            pencil.append(svgEl('path',{d:'M13.5 6.5l4 4M4 20l4.5-1 11-11a2.8 2.8 0 0 0-4-4l-11 11L4 20z'}));
+            edit.append(pencil); edit.addEventListener('click', () => openEditor(r)); nameLine.append(edit);
+        }
+        nameCell.append(nameLine);
         if (typeof r.description === 'string' && r.description.trim()) {
             nameCell.append(el('span', r.description, 'small computer-description'));
         }
@@ -101,9 +111,12 @@ function choose(name) {
     loadHistory(true);
 }
 async function refresh() {
-    if (busy) return; busy = true; $('refresh').disabled = true;
+    if (busy || editing) return; busy = true; $('refresh').disabled = true;
+    const version = editVersion;
     try {
-        const data = await request({api:'overview'}); rows = data.computers; zone = data.timezone; demoMode = data.demo;
+        const data = await request({api:'overview'});
+        if (editing || version !== editVersion) return;
+        rows = data.computers; zone = data.timezone; demoMode = data.demo;
         $('demo').hidden = !data.demo; $('error').hidden = true;
         $('description-warning').textContent = data.description_warning || '';
         $('description-warning').hidden = !data.description_warning;
@@ -113,22 +126,80 @@ async function refresh() {
         $('warnings').textContent = rows.filter(r => ['warning','critical'].includes(r.status)).length;
         $('missing').textContent = missing;
         $('updated').textContent = `Updated ${time(data.server_time)} · ${zone}`;
-        const select = $('computer'); select.replaceChildren();
-        if (!rows.length) select.append(new Option('No computers', ''));
-        for (const r of rows) {
-            const description = typeof r.description === 'string' ? r.description.trim() : '';
-            const label = description ? `${r.computer_name} — ${description}` : r.computer_name;
-            select.append(new Option(label, r.computer_name));
-        }
-        select.disabled = !rows.length;
         const previous = selected;
         if (!rows.some(r => r.computer_name === selected)) selected = rows[0]?.computer_name || '';
-        select.value = selected; drawTable(); await loadHistory(previous !== selected);
+        drawComputerSelect(); drawTable(); await loadHistory(previous !== selected);
     } catch (error) {
         $('error').textContent = `${error.message} Displayed values, if any, are from the last successful refresh.`;
         $('error').hidden = false;
     } finally { busy = false; $('refresh').disabled = false; }
 }
+function drawComputerSelect() {
+    const select = $('computer'); select.replaceChildren();
+    if (!rows.length) select.append(new Option('No computers', ''));
+    for (const r of rows) {
+        const description = typeof r.description === 'string' ? r.description.trim() : '';
+        const label = description ? `${r.computer_name} — ${description}` : r.computer_name;
+        select.append(new Option(label, r.computer_name));
+    }
+    select.disabled = !rows.length;
+    select.value = selected;
+}
+function openEditor(row) {
+    if (editing || demoMode) return;
+    const previous = row.database_description ?? row.description ?? '';
+    editing = {name: row.computer_name, previous};
+    editVersion++;
+    $('editor-computer').textContent = editing.name;
+    $('editor-description').value = previous;
+    $('editor-override').hidden = !row.description_overridden;
+    $('editor-error').hidden = true;
+    $('description-editor').showModal();
+    $('editor-description').focus({preventScroll:true});
+}
+function closeEditor() {
+    if (saving) return;
+    const name = editing?.name;
+    $('description-editor').close(); editing = null;
+    // Restore focus without scrolling, including when a successful save rebuilt the table.
+    const row = Array.from($('computers').rows).find(tr => tr.dataset.computerName === name);
+    row?.querySelector('.edit-description')?.focus({preventScroll:true});
+}
+async function saveEditor(event) {
+    event.preventDefault();
+    if (!editing || saving) return;
+    saving = true;
+    const name = editing.name;
+    $('editor-error').hidden = true;
+    $('editor-save').disabled = $('editor-cancel').disabled = $('editor-description').disabled = true;
+    try {
+        const res = await fetch('?api=description', {
+            method:'POST', mode:'same-origin', credentials:'same-origin', cache:'no-store',
+            referrerPolicy:'same-origin',
+            headers:{'Content-Type':'application/json','X-IDA-Health-Edit':'1'},
+            body:JSON.stringify({computer_name:name,description:$('editor-description').value,
+                previous_description:editing.previous})
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data || data.computer_name !== name) throw new Error(data?.error || `Save failed (${res.status}).`);
+        const row = rows.find(r => r.computer_name === name);
+        if (row) {
+            row.description = data.description;
+            row.database_description = data.database_description;
+            row.description_overridden = data.description_overridden;
+        }
+        drawComputerSelect(); drawTable();
+        saving = false; closeEditor();
+    } catch (error) {
+        $('editor-error').textContent = error.message; $('editor-error').hidden = false;
+    } finally {
+        saving = false;
+        $('editor-save').disabled = $('editor-cancel').disabled = $('editor-description').disabled = false;
+    }
+}
+$('description-form').addEventListener('submit', saveEditor);
+$('editor-cancel').addEventListener('click', closeEditor);
+$('description-editor').addEventListener('cancel', event => {event.preventDefault(); closeEditor();});
 const svgNS = 'http://www.w3.org/2000/svg';
 function svgEl(tag, attrs, text) {
     const node = document.createElementNS(svgNS, tag);

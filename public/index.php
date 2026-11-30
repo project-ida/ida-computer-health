@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../src/health.php';
+require_once __DIR__ . '/../src/description_editor.php';
 ini_set('display_errors', '0');
 
 header('Cache-Control: no-store');
@@ -16,6 +17,9 @@ if (!request_allowed(PHP_SAPI, $_SERVER)) {
 // The PHP development server falls back to index.php for missing paths.
 if (PHP_SAPI === 'cli-server' && !in_array(parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH), ['/', '/index.php'], true)) {
     http_response_code(404); exit;
+}
+if (($_GET['api'] ?? '') === 'description' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+    handle_description_save($demo); exit;
 }
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
     http_response_code(405); header('Allow: GET'); exit;
@@ -112,7 +116,18 @@ header('Content-Type: text/html; charset=utf-8');
   <p id="history-error" class="notice error" role="alert" hidden></p>
   <div id="charts" class="charts"></div>
 </section>
-<footer>IDA Computer Health · Read-only monitoring</footer>
+<footer>IDA Computer Health · System monitoring</footer>
+<dialog id="description-editor" class="description-editor" aria-labelledby="editor-title">
+  <form id="description-form">
+    <h2 id="editor-title">Edit computer description</h2>
+    <p id="editor-computer" class="editor-computer"></p>
+    <label for="editor-description">Description</label>
+    <input id="editor-description" type="text" maxlength="250" autocomplete="off" placeholder="Enter a description" autofocus>
+    <p id="editor-override" class="editor-note" hidden>A local JSON override is active. Saving changes the database description; the local override will still be displayed.</p>
+    <p id="editor-error" class="editor-error" role="alert" hidden></p>
+    <div class="editor-actions"><button id="editor-cancel" type="button">Cancel</button><button id="editor-save" type="submit">Save</button></div>
+  </form>
+</dialog>
 </main>
 </body>
 </html>

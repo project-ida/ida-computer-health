@@ -78,7 +78,7 @@ function request_allowed(string $sapi, array $server): bool {
         preg_match('/^(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]+)?$/iD', $server['HTTP_HOST'] ?? '') === 1;
 }
 
-function database(array $config): PDO {
+function database(array $config, bool $readOnly = true): PDO {
     if (!in_array('pgsql', PDO::getAvailableDrivers(), true)) {
         throw new SetupException('The PDO PostgreSQL driver is missing. Install php-pgsql.');
     }
@@ -87,7 +87,7 @@ function database(array $config): PDO {
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);
     $db->beginTransaction();
-    $db->exec("SET TRANSACTION READ ONLY");
+    $db->exec($readOnly ? "SET TRANSACTION READ ONLY" : "SET TRANSACTION READ WRITE");
     $db->exec("SET LOCAL statement_timeout = '5s'");
     $db->exec("SET LOCAL lock_timeout = '2s'");
     return $db;
@@ -219,7 +219,9 @@ function read_description_overrides(string $path): array {
 function add_descriptions(array $rows, stdClass $map): array {
     foreach ($rows as &$row) {
         $override = $map->{$row['computer_name']} ?? '';
-        $row['description'] = trim($override) !== '' ? $override : ($row['description'] ?? '');
+        $row['database_description'] = $row['description'] ?? '';
+        $row['description_overridden'] = trim($override) !== '';
+        $row['description'] = $row['description_overridden'] ? $override : $row['database_description'];
     }
     unset($row);
     return $rows;

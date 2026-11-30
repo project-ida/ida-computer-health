@@ -9,4 +9,4 @@ For a shared installation, use PHP 8.1+ with the PDO PostgreSQL driver and Apach
 3. If necessary, set `IDA_HEALTH_CREDENTIALS` to an alternative absolute credentials file path and `IDA_HEALTH_CONFIG` to an alternative optional PHP settings file. These settings are not needed for a normal checkout.
 4. Validate the configuration (`apache2ctl configtest`) before reloading Apache. Confirm that unauthenticated and disallowed-network requests to both the dashboard and `?api=overview` are denied, and authenticated requests can read the data. Do not expose the PHP development server to the network.
 
-Database queries use read-only transactions with timeouts. The optional computer selection is not an authorisation boundary.
+Monitoring queries use read-only transactions with timeouts. All authenticated dashboard users can edit computer descriptions through a same-origin POST endpoint. The optional computer selection is not an authorisation boundary.
