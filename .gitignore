@@ -5,8 +5,12 @@
 *.htpasswd
 *_credentials*
 
-# Track only the example credentials file.
+# Track only the example credentials files.
 !/psql_credentials.example.py
+!/telegram_credentials.example.py
+
+# Local incident state for the alert runner.
+/.alert-state/
 
 # Local computer descriptions and atomic update files.
 /computer_descriptions.json

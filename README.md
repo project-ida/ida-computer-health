@@ -1,6 +1,6 @@
 # IDA Computer Health
 
-A dashboard for monitoring computers reporting system metrics to PostgreSQL/TimescaleDB. It shows the latest measurements for each computer and historical plots of CPU utilisation, available RAM, free disk space and swap usage.
+A dashboard and central alert job for computers reporting system metrics to PostgreSQL/TimescaleDB. The dashboard shows recent measurements and plots their history. The alert job can send Telegram messages for urgent disk and RAM conditions.
 
 ## Getting started
 
@@ -44,7 +44,8 @@ The overview shows CPU utilisation, available RAM, free disk space, swap usage, 
 | --- | --- |
 | Available RAM at or below 10% | Warning |
 | Free disk space at or below 15% | Warning |
-| Available RAM or free disk space at or below 5% | Critical |
+| Available RAM at or below both 5% and 1 GiB | Critical |
+| Free disk space at or below both 5% and 20 GiB | Critical |
 | No sample for over five minutes | Not reporting |
 
 Not reporting indicates missing telemetry; the computer may still be running. Its last known values remain visible while retained in the database. CPU and swap are displayed for diagnosis without triggering warnings.
@@ -91,11 +92,44 @@ Demo mode does not read it.
 
 ### Optional computer selection
 
-To display only particular computers, copy `config.example.php` to `config.local.php` and set the `computers` array to their names. An empty array (or no configuration file) displays all discovered computers. Explicitly selected computers remain visible as not reporting even if they have never reported or their measurements have expired. This selection is a display preference, not an access-control mechanism.
+To monitor only particular computers, copy `config.example.php` to `config.local.php` and set the `computers` array to their names. An empty array (or no configuration file) includes all discovered computers. Explicitly selected computers remain visible as not reporting even if they have never reported or their measurements have expired. The web server controls dashboard access.
 
 Measurements are collected by [`monitor_computer_health.py`](https://github.com/project-ida/ida-scripts/blob/main/monitor_computer_health.py) in `ida-scripts`. Data retention is managed by the database.
+
+## Central Telegram alerts
+
+The CLI job reads PostgreSQL using the same credentials and computer selection as the dashboard. Run it independently of the web server every five minutes.
+
+- **Disk.** Three consecutive minute readings at or below the critical reserve trigger an alert. The job also alerts when the disk is projected to reach that reserve within 12 hours. From Friday at 13:00, it looks through Monday at 09:00. The schedule uses `alert_timezone` in `config.local.php`, which defaults to `America/New_York`.
+- **RAM.** Ten minutes of consecutive readings at or below the critical threshold trigger an alert. Dry runs and replays also log trial RAM forecasts.
+
+The disk reserve is the smaller of 5% of disk capacity and 20 GiB. Forecasts use a straight line through half-hour medians from the last six hours. Both halves must show comparable declines. The longer weekend forecast also requires agreement with a 24-hour trend. A substantial disk cleanup or capacity change starts a new trend, and stale measurements suspend evaluation.
+
+Each computer and resource can send an initial alert and one urgent update if a forecast moves within two hours or the readings reach critical. A new incident can alert after 30 minutes above 120% of the reserve with the forecast clear. Recoveries go to the job log. Successful Telegram responses are recorded in the gitignored `.alert-state/` directory, and failed deliveries retry with backoff.
+
+### Replay and dry run
+
+```sh
+php bin/health_alerts.php --replay 2026-12-04 2026-12-08
+php bin/health_alerts.php --dry-run
+```
+
+Choose a replay period covered by the retained measurements. Dates are local to the alert timezone, with the end date exclusive. The replay simulates a five-minute schedule and prints the time and text of each candidate alert. A dry run evaluates current measurements and uses its own incident state so it can be scheduled for a trial.
+
+### Enable delivery
+
+Install the PHP cURL extension (`php-curl` on Ubuntu). Place `telegram_credentials.py` in the repository root or copy [`telegram_credentials.example.py`](telegram_credentials.example.py) and fill it in. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` as quoted strings. The job reads them as literal assignments without running Python. Keep this gitignored file readable only by the alert job account. Set `alert_dashboard_url` in `config.local.php` to include a dashboard link in messages.
+
+After checking the replay and running a scheduled dry run, add the following crontab entry on the dashboard server. Adjust the checkout and PHP paths. The account running the job needs write access to `.alert-state/` and to the log destination. Use the same entry with `--dry-run` to schedule the trial.
+
+```cron
+*/5 * * * * /usr/bin/php /srv/ida-computer-health/bin/health_alerts.php --send >> /srv/ida-computer-health/health_alerts.log 2>&1
+```
+
+Once central delivery is working, retire the legacy disk-alert jobs on the monitored computers.
 
 ## Further information
 
 - [Optional Apache deployment](deploy/README.md)
 - [Tests](tests/test_health.php): run `php tests/test_health.php` from the repository root.
+- [Alert tests](tests/test_alerts.php). Run `php tests/test_alerts.php` from the repository root.

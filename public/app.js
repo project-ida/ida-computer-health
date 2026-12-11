@@ -23,7 +23,7 @@ function el(tag, text, cls) {
     if (cls) node.className = cls;
     return node;
 }
-function metric(part, total, pct, kind) {
+function metric(part, total, pct, kind, status = '') {
     const td = el('td', null, 'metric');
     if (part == null || total == null || pct == null) {
         td.append(el('strong', kind === 'swap' && total === 0 ? 'Disabled' : '—')); return td;
@@ -31,7 +31,7 @@ function metric(part, total, pct, kind) {
     td.append(el('strong', `${fmt(part/GIB)} / ${fmt(total/GIB)} GiB`));
     const p = el('progress'); p.max = 100; p.value = Math.max(0, Math.min(100, pct));
     p.setAttribute('aria-label', `${kind} ${kind === 'swap' ? 'used' : 'available'}`);
-    if (kind !== 'swap') p.className = pct <= 5 ? 'critical' : pct <= (kind === 'disk' ? 15 : 10) ? 'warning' : '';
+    p.className = status;
     td.append(p, el('span', `${fmt(pct)}% ${kind === 'swap' ? 'used' : 'free'}`, 'small'));
     return td;
 }
@@ -91,8 +91,8 @@ function drawTable() {
         const cpu = el('td'); cpu.append(el('strong', r.cpu_percent == null ? '—' : `${fmt(r.cpu_percent)}%`));
         const last = el('td'); last.append(el('strong', duration(r.age_seconds)), el('span', time(r.ts, true), 'small'));
         tr.append(nameCell, anydeskCell(r), status, cpu,
-            metric(r.memory_available_bytes,r.memory_total_bytes,r.ram_free_percent,'ram'),
-            metric(r.disk_free_bytes,r.disk_total_bytes,r.disk_free_percent,'disk'),
+            metric(r.memory_available_bytes,r.memory_total_bytes,r.ram_free_percent,'ram',r.ram_status),
+            metric(r.disk_free_bytes,r.disk_total_bytes,r.disk_free_percent,'disk',r.disk_status),
             metric(r.swap_used_bytes,r.swap_total_bytes,r.swap_used_percent,'swap'),
             el('td',duration(r.uptime_seconds)),last); body.append(tr);
     }

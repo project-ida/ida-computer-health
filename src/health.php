@@ -3,36 +3,46 @@ declare(strict_types=1);
 
 const GIB = 1073741824;
 const WINDOWS = ['1h' => [3600, 60], '24h' => [86400, 120], '7d' => [604800, 900], '30d' => [2592000, 3600]];
+const CAPACITY_METRICS = [
+    'ram' => ['label' => 'RAM', 'free' => 'memory_available_bytes', 'total' => 'memory_total_bytes',
+        'warning_percent' => 10, 'critical_cap' => GIB],
+    'disk' => ['label' => 'Disk', 'free' => 'disk_free_bytes', 'total' => 'disk_total_bytes',
+        'warning_percent' => 15, 'critical_cap' => 20 * GIB],
+];
 
 class SetupException extends RuntimeException {}
 
 // Read literal assignments in the shared Python credentials format without executing code.
-function read_credentials(string $path): array {
+function read_python_credentials(
+    string $path, array $keys, ?string $integerKey = null, ?string $emptyKey = null
+): array {
+    $name = basename($path);
     $lines = @file($path, FILE_IGNORE_NEW_LINES);
     if ($lines === false) {
-        throw new SetupException('Cannot read psql_credentials.py. Place it in the repository root.');
+        throw new SetupException("Cannot read $name.");
     }
-    $keys = ['PGHOST', 'PGPORT', 'PGDATABASE', 'PGUSER', 'PGPASSWORD'];
-    $pattern = <<<'REGEX'
-~^\s*(PGHOST|PGPORT|PGDATABASE|PGUSER|PGPASSWORD)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([0-9]+))\s*(?:\#.*)?$~D
+    $keyPattern = implode('|', array_map(static fn(string $key): string => preg_quote($key, '~'), $keys));
+    $prefix = '~^\s*(' . $keyPattern . ')';
+    $literal = <<<'REGEX'
+\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([0-9]+))\s*(?:\#.*)?$~D
 REGEX;
     $values = [];
     foreach ($lines as $line) {
-        if (!preg_match('/^\s*(PGHOST|PGPORT|PGDATABASE|PGUSER|PGPASSWORD)\b/', $line)) continue;
-        if (!preg_match($pattern, $line, $m, PREG_UNMATCHED_AS_NULL)) {
-            throw new SetupException('Use literal assignments in psql_credentials.py (quoted strings and an integer port).');
+        if (!preg_match($prefix . '\b~', $line)) continue;
+        if (!preg_match($prefix . $literal, $line, $m, PREG_UNMATCHED_AS_NULL)) {
+            throw new SetupException("Use literal assignments in $name.");
         }
         if ($m[4] !== null) {
-            if ($m[1] !== 'PGPORT') throw new SetupException('Quote string values in psql_credentials.py.');
+            if ($m[1] !== $integerKey) throw new SetupException("Quote string values in $name.");
             $value = $m[4];
         } else {
-            $value = preg_replace_callback('/\\\\(.)/s', static function ($escape) {
+            $value = preg_replace_callback('/\\\\(.)/s', static function ($escape) use ($name) {
                 return match ($escape[1]) {
                     '\\' => '\\', '"' => '"', "'" => "'",
                     'n' => "\n", 'r' => "\r", 't' => "\t",
                     'a' => "\x07", 'b' => "\x08", 'f' => "\x0c", 'v' => "\x0b",
                     'x', 'u', 'U', 'N', '0', '1', '2', '3', '4', '5', '6', '7' =>
-                        throw new SetupException('Use ordinary quoted strings in psql_credentials.py, not numeric or Unicode escapes.'),
+                        throw new SetupException("Use literal characters in quoted strings in $name."),
                     default => $escape[0],
                 };
             }, $m[2] ?? $m[3]);
@@ -40,11 +50,19 @@ REGEX;
         $values[$m[1]] = $value;
     }
     foreach ($keys as $key) {
-        if (!array_key_exists($key, $values) || ($key !== 'PGPASSWORD' && $values[$key] === '') ||
+        if (!array_key_exists($key, $values) || ($key !== $emptyKey && $values[$key] === '') ||
             str_contains($values[$key], "\0")) {
-            throw new SetupException("Missing or invalid $key in psql_credentials.py.");
+            throw new SetupException("Missing or invalid $key in $name.");
         }
     }
+    return $values;
+}
+
+function read_credentials(string $path): array {
+    $values = read_python_credentials(
+        $path, ['PGHOST', 'PGPORT', 'PGDATABASE', 'PGUSER', 'PGPASSWORD'],
+        integerKey: 'PGPORT', emptyKey: 'PGPASSWORD'
+    );
     $port = filter_var($values['PGPORT'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 65535]]);
     if ($port === false) throw new SetupException('PGPORT must be an integer from 1 to 65535.');
     // The PDO PostgreSQL DSN is semicolon-delimited; prevent accidental extra options.
@@ -68,6 +86,8 @@ function settings(): array {
         throw new SetupException('config.local.php must contain a list of computer names.');
     }
     $config['computers'] = $computers;
+    $config['alert_timezone'] = $options['alert_timezone'] ?? 'America/New_York';
+    $config['alert_dashboard_url'] = $options['alert_dashboard_url'] ?? '';
     return $config;
 }
 
@@ -101,6 +121,16 @@ function percent(?float $part, ?float $total): ?float {
     return $part !== null && $total !== null && $total > 0 ? 100 * $part / $total : null;
 }
 
+function capacity_reading(array $row, string $metric): ?array {
+    $limits = CAPACITY_METRICS[$metric];
+    $free = number($row[$limits['free']] ?? null);
+    $total = number($row[$limits['total']] ?? null);
+    if ($free === null || $total === null || $total <= 0 || $free < 0 || $free > $total) {
+        return null;
+    }
+    return ['free' => $free, 'total' => $total, 'reserve' => min($total * 0.05, $limits['critical_cap'])];
+}
+
 function health_row(array $row, int $now): array {
     foreach (['ts', 'boot_ts', 'cpu_percent', 'memory_total_bytes', 'memory_available_bytes',
               'swap_total_bytes', 'swap_used_bytes', 'disk_total_bytes', 'disk_free_bytes'] as $key) {
@@ -116,24 +146,32 @@ function health_row(array $row, int $now): array {
     $row['swap_used_percent'] = $swap;
     $row['uptime_seconds'] = $row['ts'] !== null && $row['boot_ts'] !== null && $row['ts'] >= $row['boot_ts']
         ? $row['ts'] - $row['boot_ts'] : null;
+    $status = 'healthy';
     $reasons = [];
-    if ($age === null) { $status = 'missing'; $reasons[] = 'No measurements'; }
-    elseif ($age > 300) { $status = 'missing'; $reasons[] = 'Not reporting for over 5 min'; }
-    elseif ($age < -120) { $status = 'warning'; $reasons[] = 'Computer clock appears ahead'; }
-    else {
-        $status = 'healthy';
-        foreach ([['RAM', $ram, 10, 5], ['Disk', $disk, 15, 5]] as [$label, $value, $warn, $critical]) {
-            if ($value === null || $value < 0 || $value > 100) {
-                if ($status === 'healthy') $status = 'warning';
-                $reasons[] = "$label data unavailable";
-            } elseif ($value <= $critical) {
-                $status = 'critical'; $reasons[] = "$label space critically low";
-            } elseif ($value <= $warn) {
-                if ($status === 'healthy') $status = 'warning';
-                $reasons[] = "$label space low";
+    foreach (CAPACITY_METRICS as $metric => $limits) {
+        $reading = capacity_reading($row, $metric);
+        $level = match (true) {
+            $reading === null => 'unavailable',
+            $reading['free'] <= $reading['reserve'] => 'critical',
+            $row[$metric . '_free_percent'] <= $limits['warning_percent'] => 'warning',
+            default => 'healthy',
+        };
+        $row[$metric . '_status'] = $level;
+        if ($level !== 'healthy') {
+            $label = $limits['label'];
+            $reasons[] = match ($level) {
+                'critical' => "$label space critically low",
+                'warning' => "$label space low",
+                'unavailable' => "$label data unavailable",
+            };
+            if ($level === 'critical' || $status === 'healthy') {
+                $status = $level === 'critical' ? 'critical' : 'warning';
             }
         }
     }
+    if ($age === null) { $status = 'missing'; $reasons = ['No measurements']; }
+    elseif ($age > 300) { $status = 'missing'; $reasons = ['Not reporting for over 5 min']; }
+    elseif ($age < -120) { $status = 'warning'; $reasons = ['Computer clock appears ahead']; }
     $row['status'] = $status;
     $row['reasons'] = $reasons;
     return $row;
@@ -248,7 +286,7 @@ SQL;
 function demo_latest(int $now): array {
     $rows = [];
     foreach ([[1, 0.45, 0.63, 12, 18], [2, 0.35, 0.11, 26, 32],
-              [3, 0.04, 0.45, 84, 45], [4, 0.65, 0.54, 9, 980]] as [$id, $ram, $disk, $cpu, $age]) {
+              [3, 0.025, 0.45, 84, 45], [4, 0.65, 0.54, 9, 980]] as [$id, $ram, $disk, $cpu, $age]) {
         $rows[] = health_row([
             'computer_name' => "computer-0$id", 'ts' => $now - $age,
             'boot_ts' => $now - (2 + $id) * 86400 - 2350,

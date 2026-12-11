@@ -16,6 +16,17 @@ check(health_row(array_replace($row,['memory_available_bytes'=>100]),$now)['stat
 check(health_row(array_replace($row,['disk_free_bytes'=>150]),$now)['status']==='warning','disk warning');
 check(health_row(array_replace($row,['memory_available_bytes'=>50]),$now)['status']==='critical','RAM critical');
 check(health_row(array_replace($row,['disk_free_bytes'=>50]),$now)['status']==='critical','disk critical');
+$large = array_replace($row, ['disk_total_bytes' => 952 * GIB, 'disk_free_bytes' => 40 * GIB,
+    'memory_total_bytes' => 64 * GIB, 'memory_available_bytes' => 3 * GIB]);
+$largeStatus = health_row($large, $now);
+check($largeStatus['status'] === 'warning' && $largeStatus['disk_status'] === 'warning' &&
+    $largeStatus['ram_status'] === 'warning', 'low percentage with ample GiB stays amber');
+check(health_row(array_replace($large, ['disk_free_bytes' => 20 * GIB]), $now)['disk_status'] === 'critical',
+    'large disk critical at 20 GiB');
+check(health_row(array_replace($large, ['memory_available_bytes' => GIB]), $now)['ram_status'] === 'critical',
+    'large RAM critical at 1 GiB');
+check(health_row(array_replace($large, ['disk_total_bytes' => 100 * GIB, 'disk_free_bytes' => 10 * GIB]),
+    $now)['disk_status'] === 'warning', 'small disk uses the lower percentage threshold');
 check(health_row(array_replace($row,['ts'=>$now-301]),$now)['status']==='missing','stale');
 check(health_row(array_replace($row,['ts'=>$now+121]),$now)['status']==='warning','future clock');
 check(health_row(['computer_name'=>'example'],$now)['status']==='missing','no sample');
