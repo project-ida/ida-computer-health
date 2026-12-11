@@ -118,7 +118,13 @@ Choose a replay period covered by the retained measurements. Dates are local to 
 
 ### Enable delivery
 
-Install the PHP cURL extension (`php-curl` on Ubuntu). Place `telegram_credentials.py` in the repository root or copy [`telegram_credentials.example.py`](telegram_credentials.example.py) and fill it in. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` as quoted strings. The job reads them as literal assignments without running Python. Keep this gitignored file readable only by the alert job account. Set `alert_dashboard_url` in `config.local.php` to include a dashboard link in messages.
+On Ubuntu, install the PHP cURL extension.
+
+```sh
+sudo apt install php-curl
+```
+
+Place `telegram_credentials.py` in the repository root or copy [`telegram_credentials.example.py`](telegram_credentials.example.py) and fill it in. Set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` as quoted strings. The job reads them as literal assignments without running Python. Keep this gitignored file readable only by the alert job account. Set `alert_dashboard_url` in `config.local.php` to include a dashboard link in messages.
 
 After checking the replay and running a scheduled dry run, add the following crontab entry on the dashboard server. Adjust the checkout and PHP paths. The account running the job needs write access to `.alert-state/` and to the log destination. Use the same entry with `--dry-run` to schedule the trial.
 
