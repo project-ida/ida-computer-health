@@ -6,6 +6,7 @@
 .computer-description{white-space:normal;overflow-wrap:anywhere;max-width:200px}
 
 .ip-address-line{display:flex;align-items:center;gap:6px}.ip-address-value{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;white-space:normal;overflow-wrap:anywhere;min-width:15ch;max-width:22ch;user-select:all}.copy-ip{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:3px;border:0;background:transparent;color:var(--muted);border-radius:4px;flex:none}.copy-ip:hover{background:#eaf1f7;color:var(--blue)}
+.ssh-username{white-space:normal;overflow-wrap:anywhere;max-width:200px;user-select:text}
 .copy-status{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);z-index:10;font-size:13px;white-space:normal;overflow-wrap:anywhere}.copy-status:not(:empty){padding:10px 16px;border:1px solid var(--line);border-radius:8px;background:#fff;box-shadow:0 4px 20px #17263822}
 
 .anydesk-address{font-variant-numeric:tabular-nums;color:var(--ink);font-weight:550}a.anydesk-address{color:#175d87;text-underline-offset:2px}a.anydesk-address:hover{color:var(--blue)}a.anydesk-address:focus-visible{outline:3px solid #6aa0c9;outline-offset:2px}.anydesk-warning{color:var(--warn)}

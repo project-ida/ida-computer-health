@@ -42,28 +42,43 @@ function showCopyNotice(message) {
     notice.textContent = message;
     copyNoticeTimeout = setTimeout(() => { notice.textContent = ''; }, 4000);
 }
+// Return a command suitable for a POSIX shell, or the address alone if no usable login is known.
+function sshCopyText(address, username) {
+    if (typeof username !== 'string' || !username.trim() || /[\x00-\x1f\x7f]/.test(username)) return address;
+    const login = /^[a-zA-Z0-9_.-]+$/.test(username) ? username : "'" + username.replace(/'/g, "'\\''") + "'";
+    const endOptions = username.startsWith('-') ? '-- ' : '';
+    return 'ssh ' + endOptions + login + '@' + address;
+}
 function ipAddressCell(row) {
     const td = el('td', null, 'ip-address');
     const address = typeof row.ip_address === 'string' ? row.ip_address.trim() : '';
-    if (!address) { td.textContent = '—'; return td; }
-    const line = el('div', null, 'ip-address-line');
-    const value = el('span', address, 'ip-address-value');
-    const copy = el('button', null, 'copy-ip'); copy.type = 'button';
-    copy.title = 'Copy IP address';
-    copy.setAttribute('aria-label', `Copy IP address for ${row.computer_name}: ${address}`);
-    const icon = svgEl('svg', {viewBox:'0 0 24 24',width:14,height:14,fill:'none',stroke:'currentColor','stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'});
-    icon.append(svgEl('rect',{x:8,y:8,width:12,height:12,rx:2}), svgEl('path',{d:'M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2'}));
-    copy.append(icon);
-    copy.addEventListener('click', async () => {
-        copy.disabled = true;
-        try {
-            await navigator.clipboard.writeText(address);
-            showCopyNotice(`Copied ${address}`);
-        } catch {
-            showCopyNotice('Copy unavailable. Select the IP address and copy it manually.');
-        } finally { copy.disabled = false; }
-    });
-    line.append(value, copy); td.append(line);
+    const username = typeof row.username === 'string' && row.username.trim() ? row.username : '';
+    if (!address) {
+        td.append(el('span', '—', 'ip-address-value'));
+    } else {
+        const line = el('div', null, 'ip-address-line');
+        const value = el('span', address, 'ip-address-value');
+        const text = sshCopyText(address, username);
+        const isCommand = text !== address;
+        const action = isCommand ? 'Copy SSH command' : 'Copy IP address';
+        const copy = el('button', null, 'copy-ip'); copy.type = 'button';
+        copy.title = action;
+        copy.setAttribute('aria-label', `${action} for ${row.computer_name}: ${text}`);
+        const icon = svgEl('svg', {viewBox:'0 0 24 24',width:14,height:14,fill:'none',stroke:'currentColor','stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'});
+        icon.append(svgEl('rect',{x:8,y:8,width:12,height:12,rx:2}), svgEl('path',{d:'M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2'}));
+        copy.append(icon);
+        copy.addEventListener('click', async () => {
+            copy.disabled = true;
+            try {
+                await navigator.clipboard.writeText(text);
+                showCopyNotice(`Copied ${text}`);
+            } catch {
+                showCopyNotice('Copy unavailable. Select the connection details and copy them manually.');
+            } finally { copy.disabled = false; }
+        });
+        line.append(value, copy); td.append(line);
+    }
+    if (username) td.append(el('span', username, 'small ssh-username'));
     return td;
 }
 function anydeskCell(row) {

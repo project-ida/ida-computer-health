@@ -60,32 +60,38 @@ computer to edit its database description. Save to update the description, or
 Cancel to discard changes. An empty description is allowed. All authenticated
 dashboard users (or local users in localhost mode) can edit descriptions;
 demo mode disables editing. The editor updates only the description, leaving
-IP addresses, AnyDesk and health data unchanged. A concurrent change is detected and must
+IP addresses, SSH usernames, AnyDesk and health data unchanged. A concurrent change is detected and must
 be refreshed before editing again. If a local JSON override is active, the
 editor displays the database value and indicates that the override remains in
 use. Automatic refresh pauses while the editor is open.
 
 The IP address column reads `computers.ip_address` and appears between Computer
-and AnyDesk. Use its copy button to copy the address for SSH or other tools.
-IPv4 and IPv6 are supported; only the host address is displayed and copied,
-without a subnet suffix. No separate IP update timestamp is shown. A missing
-address appears as a dash. If clipboard access is unavailable, the address can
-be selected and copied manually.
+and AnyDesk. The SSH username from `computers.username` appears in grey beneath
+the address when available. Click the copy button to copy a terminal-ready SSH
+command, for example `ssh example@192.0.2.11` or
+`ssh 'Example User'@192.0.2.11`. Usernames containing spaces or shell-special
+characters are quoted for POSIX shells. Without a usable username, the button
+copies the address alone. IPv4 and IPv6 addresses are displayed without subnet
+suffixes. A missing address appears as a dash with no copy button. If clipboard
+access is unavailable, the connection details can be copied manually.
 
-Add the optional database column once, using an account that can alter the table:
+Add the optional database columns once, using an account that can alter the table:
 
 ```sql
 ALTER TABLE public.computers
 ADD COLUMN IF NOT EXISTS ip_address INET;
+
+ALTER TABLE public.computers
+ADD COLUMN IF NOT EXISTS username TEXT;
 ```
 
-The same migration is provided in [deploy/add-ip-address.sql](deploy/add-ip-address.sql).
-The monitoring script in `ida-scripts` should write each computer's current
-internal address into this field, matching `computer_name`. IP updates should
-update only `ip_address`, preserving descriptions and the separate AnyDesk
-reporting timestamp. The dashboard reads the address on its next refresh; it
-does not discover or edit IP addresses. Existing databases without the column
-continue to show descriptions, AnyDesk addresses and health measurements.
+The migrations are also provided in [deploy/add-ip-address.sql](deploy/add-ip-address.sql)
+and [deploy/add-username.sql](deploy/add-username.sql). The monitoring script
+in `ida-scripts` reports the current internal address and SSH username,
+matching `computer_name`. Connection-detail updates preserve descriptions and
+the separate AnyDesk reporting timestamp. The dashboard reads these values on
+its next refresh; it does not discover or edit them. Existing databases without
+either optional column continue to display the other metadata and health measurements.
 
 The AnyDesk column displays the last reported address. Clicking a valid address
 opens the standard AnyDesk client on the computer running the browser, if the
@@ -162,3 +168,4 @@ Once central delivery is working, retire the legacy disk-alert jobs on the monit
 - [Optional Apache deployment](deploy/README.md)
 - [Tests](tests/test_health.php): run `php tests/test_health.php` from the repository root.
 - [Alert tests](tests/test_alerts.php). Run `php tests/test_alerts.php` from the repository root.
+- [SSH copy tests](tests/test_ssh_copy.js). Run `node tests/test_ssh_copy.js` from the repository root.
