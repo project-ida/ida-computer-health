@@ -132,6 +132,7 @@ function capacity_reading(array $row, string $metric): ?array {
 }
 
 function health_row(array $row, int $now): array {
+    $row['ip_address'] = $row['ip_address'] ?? null;
     foreach (['ts', 'boot_ts', 'cpu_percent', 'memory_total_bytes', 'memory_available_bytes',
               'swap_total_bytes', 'swap_used_bytes', 'disk_total_bytes', 'disk_free_bytes'] as $key) {
         $row[$key] = number($row[$key] ?? null);
@@ -207,8 +208,11 @@ SQL;
 function read_registry(PDO $db): array {
     $db->exec('SAVEPOINT computer_registry');
     try {
-        $rows = $db->query('SELECT computer_name, description, anydesk_address,
-            EXTRACT(EPOCH FROM anydesk_updated_at) AS anydesk_updated_ts FROM public.computers')
+        // Extract the optional field from the row so older schemas return NULL until migrated.
+        // host() keeps both IPv4 and IPv6 addresses ready to copy, without a subnet suffix.
+        $rows = $db->query('SELECT c.computer_name, c.description, c.anydesk_address,
+            EXTRACT(EPOCH FROM c.anydesk_updated_at) AS anydesk_updated_ts,
+            host((to_jsonb(c)->>\'ip_address\')::inet) AS ip_address FROM public.computers AS c')
             ->fetchAll(PDO::FETCH_ASSOC);
         $warning = null;
     } catch (PDOException $error) {
@@ -227,6 +231,7 @@ function merge_registry(array $rows, array $registry, int $now): array {
         $name = $record['computer_name'];
         $row = $byName[$name] ?? health_row(['computer_name' => $name], $now);
         $row['description'] = $record['description'] ?? '';
+        $row['ip_address'] = $record['ip_address'] ?? null;
         $row['anydesk_address'] = $record['anydesk_address'] ?? '';
         $row['anydesk_updated_ts'] = number($record['anydesk_updated_ts'] ?? null);
         $row['anydesk_age_seconds'] = $row['anydesk_updated_ts'] === null
@@ -299,9 +304,9 @@ function demo_latest(int $now): array {
     $rows[] = health_row(['computer_name' => 'computer-05'], $now);
     return merge_registry($rows, [
         ['computer_name' => 'computer-01', 'description' => 'Temperature monitoring',
-            'anydesk_address' => '123456789', 'anydesk_updated_ts' => $now - 18],
+            'ip_address' => '192.0.2.11', 'anydesk_address' => '123456789', 'anydesk_updated_ts' => $now - 18],
         ['computer_name' => 'computer-02', 'description' => 'Pressure monitoring',
-            'anydesk_address' => '1234567890', 'anydesk_updated_ts' => $now - 32],
+            'ip_address' => '2001:db8::12', 'anydesk_address' => '1234567890', 'anydesk_updated_ts' => $now - 32],
         ['computer_name' => 'computer-03', 'anydesk_address' => 'example@ad',
             'anydesk_updated_ts' => $now - 980],
     ], $now);

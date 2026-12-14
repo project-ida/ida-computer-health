@@ -38,7 +38,7 @@ IDA_HEALTH_DEMO=1 php -S 127.0.0.1:8080 -t public
 
 Computers are discovered automatically from `computer_health` and the `computers` registry. Registered computers remain visible even when all their health measurements have expired. There is no list of computers to maintain. The dashboard refreshes every minute and also has a manual refresh button.
 
-The overview shows CPU utilisation, available RAM, free disk space, swap usage, uptime and the time of the last measurement. RAM and disk capacity are shown in GiB and as percentages of the total. Uptime is calculated at the last measurement.
+The overview shows each computer's IP address and AnyDesk address, CPU utilisation, available RAM, free disk space, swap usage, uptime and the time of the last measurement. RAM and disk capacity are shown in GiB and as percentages of the total. Uptime is calculated at the last measurement. The dashboard uses up to 1800 pixels of width; the table scrolls horizontally on smaller screens.
 
 | Condition | Status |
 | --- | --- |
@@ -52,7 +52,7 @@ Not reporting indicates missing telemetry; the computer may still be running. It
 
 Select a computer to explore its history over the last hour, 24 hours, seven days or 30 days. The plots use mean CPU, minimum available RAM and free disk space, and maximum swap used per time bucket. The bucket widths are 1, 2, 15 and 60 minutes respectively. Missing buckets are left as gaps. Monitoring queries use read-only transactions.
 
-### Computer descriptions and AnyDesk
+### Computer descriptions and connection details
 
 Descriptions from `computers.description` appear in grey below the computer name
 and alongside the name in the history selector. Click the pencil beside a
@@ -60,10 +60,33 @@ computer to edit its database description. Save to update the description, or
 Cancel to discard changes. An empty description is allowed. All authenticated
 dashboard users (or local users in localhost mode) can edit descriptions;
 demo mode disables editing. The editor updates only the description, leaving
-AnyDesk and health data unchanged. A concurrent change is detected and must
+IP addresses, AnyDesk and health data unchanged. A concurrent change is detected and must
 be refreshed before editing again. If a local JSON override is active, the
 editor displays the database value and indicates that the override remains in
 use. Automatic refresh pauses while the editor is open.
+
+The IP address column reads `computers.ip_address` and appears between Computer
+and AnyDesk. Use its copy button to copy the address for SSH or other tools.
+IPv4 and IPv6 are supported; only the host address is displayed and copied,
+without a subnet suffix. No separate IP update timestamp is shown. A missing
+address appears as a dash. If clipboard access is unavailable, the address can
+be selected and copied manually.
+
+Add the optional database column once, using an account that can alter the table:
+
+```sql
+ALTER TABLE public.computers
+ADD COLUMN IF NOT EXISTS ip_address INET;
+```
+
+The same migration is provided in [deploy/add-ip-address.sql](deploy/add-ip-address.sql).
+The monitoring script in `ida-scripts` should write each computer's current
+internal address into this field, matching `computer_name`. IP updates should
+update only `ip_address`, preserving descriptions and the separate AnyDesk
+reporting timestamp. The dashboard reads the address on its next refresh; it
+does not discover or edit IP addresses. Existing databases without the column
+continue to show descriptions, AnyDesk addresses and health measurements.
+
 The AnyDesk column displays the last reported address. Clicking a valid address
 opens the standard AnyDesk client on the computer running the browser, if the
 client and its URL handler are installed. Normal AnyDesk authentication still

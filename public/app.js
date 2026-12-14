@@ -4,6 +4,7 @@ const GIB = 1073741824;
 const labels = {healthy: 'Healthy', warning: 'Warning', critical: 'Critical', missing: 'Not reporting'};
 let rows = [], zone = 'UTC', selected = '', busy = false, historyRequest = null, demoMode = false;
 let editing = null, saving = false, editVersion = 0;
+let copyNoticeTimeout = null;
 const fmt = (n, digits = 1) => n == null ? '—' : Number(n).toLocaleString('en-GB', {maximumFractionDigits: digits});
 const time = (n, short = false) => n == null ? '—' : new Intl.DateTimeFormat('en-GB', {
     timeZone: zone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
@@ -35,6 +36,36 @@ function metric(part, total, pct, kind, status = '') {
     td.append(p, el('span', `${fmt(pct)}% ${kind === 'swap' ? 'used' : 'free'}`, 'small'));
     return td;
 }
+function showCopyNotice(message) {
+    const notice = $('copy-status');
+    clearTimeout(copyNoticeTimeout);
+    notice.textContent = message;
+    copyNoticeTimeout = setTimeout(() => { notice.textContent = ''; }, 4000);
+}
+function ipAddressCell(row) {
+    const td = el('td', null, 'ip-address');
+    const address = typeof row.ip_address === 'string' ? row.ip_address.trim() : '';
+    if (!address) { td.textContent = '—'; return td; }
+    const line = el('div', null, 'ip-address-line');
+    const value = el('span', address, 'ip-address-value');
+    const copy = el('button', null, 'copy-ip'); copy.type = 'button';
+    copy.title = 'Copy IP address';
+    copy.setAttribute('aria-label', `Copy IP address for ${row.computer_name}: ${address}`);
+    const icon = svgEl('svg', {viewBox:'0 0 24 24',width:14,height:14,fill:'none',stroke:'currentColor','stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'});
+    icon.append(svgEl('rect',{x:8,y:8,width:12,height:12,rx:2}), svgEl('path',{d:'M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2'}));
+    copy.append(icon);
+    copy.addEventListener('click', async () => {
+        copy.disabled = true;
+        try {
+            await navigator.clipboard.writeText(address);
+            showCopyNotice(`Copied ${address}`);
+        } catch {
+            showCopyNotice('Copy unavailable. Select the IP address and copy it manually.');
+        } finally { copy.disabled = false; }
+    });
+    line.append(value, copy); td.append(line);
+    return td;
+}
 function anydeskCell(row) {
     const td = el('td', null, 'anydesk');
     const address = typeof row.anydesk_address === 'string' ? row.anydesk_address.trim() : '';
@@ -63,7 +94,7 @@ function anydeskCell(row) {
 }
 function drawTable() {
     const body = $('computers'); body.replaceChildren();
-    if (!rows.length) { const tr = el('tr'), td = el('td', 'No computers have reported.'); td.colSpan = 9; tr.append(td); body.append(tr); }
+    if (!rows.length) { const tr = el('tr'), td = el('td', 'No computers have reported.'); td.colSpan = 10; tr.append(td); body.append(tr); }
     for (const r of rows) {
         const tr = el('tr'); tr.dataset.computerName = r.computer_name;
         if (r.computer_name === selected) tr.className = 'selected';
@@ -90,7 +121,7 @@ function drawTable() {
         if (r.reasons.length) status.append(el('span', r.reasons.join('; '), 'small'));
         const cpu = el('td'); cpu.append(el('strong', r.cpu_percent == null ? '—' : `${fmt(r.cpu_percent)}%`));
         const last = el('td'); last.append(el('strong', duration(r.age_seconds)), el('span', time(r.ts, true), 'small'));
-        tr.append(nameCell, anydeskCell(r), status, cpu,
+        tr.append(nameCell, ipAddressCell(r), anydeskCell(r), status, cpu,
             metric(r.memory_available_bytes,r.memory_total_bytes,r.ram_free_percent,'ram',r.ram_status),
             metric(r.disk_free_bytes,r.disk_total_bytes,r.disk_free_percent,'disk',r.disk_status),
             metric(r.swap_used_bytes,r.swap_total_bytes,r.swap_used_percent,'swap'),

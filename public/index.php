@@ -102,8 +102,8 @@ header('Content-Type: text/html; charset=utf-8');
 <section class="panel">
   <div class="heading"><h2>Computers</h2><span>Updates every minute</span></div>
   <div class="table-wrap"><table>
-    <thead><tr><th>Computer</th><th>AnyDesk</th><th>Status</th><th>CPU used</th><th>RAM available</th><th>Disk free</th><th>Swap used</th><th>Uptime</th><th>Last sample</th></tr></thead>
-    <tbody id="computers"><tr><td colspan="9">Loading measurements…</td></tr></tbody>
+    <thead><tr><th>Computer</th><th>IP address</th><th>AnyDesk</th><th>Status</th><th>CPU used</th><th>RAM available</th><th>Disk free</th><th>Swap used</th><th>Uptime</th><th>Last sample</th></tr></thead>
+    <tbody id="computers"><tr><td colspan="10">Loading measurements…</td></tr></tbody>
   </table></div>
   <p class="footnote">RAM and disk: remaining capacity. Stale rows show the last known values.</p>
   <p id="description-warning" class="footnote" role="status" hidden></p>
@@ -117,6 +117,7 @@ header('Content-Type: text/html; charset=utf-8');
   <div id="charts" class="charts"></div>
 </section>
 <footer>IDA Computer Health · System monitoring</footer>
+<p id="copy-status" class="copy-status" role="status" aria-live="polite" aria-atomic="true"></p>
 <dialog id="description-editor" class="description-editor" aria-labelledby="editor-title">
   <form id="description-form">
     <h2 id="editor-title">Edit computer description</h2>

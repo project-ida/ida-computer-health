@@ -12,6 +12,7 @@ $r = health_row($row,$now);
 check($r['status']==='healthy', 'healthy');
 check($r['uptime_seconds']===980.0, 'uptime at sample');
 check($r['swap_used_percent']===null, 'disabled swap');
+check($r['ip_address']===null, 'health-only computer has no IP address');
 check(health_row(array_replace($row,['memory_available_bytes'=>100]),$now)['status']==='warning','RAM warning');
 check(health_row(array_replace($row,['disk_free_bytes'=>150]),$now)['status']==='warning','disk warning');
 check(health_row(array_replace($row,['memory_available_bytes'=>50]),$now)['status']==='critical','RAM critical');
@@ -72,9 +73,9 @@ check(count($subset) === 2 && $subset[0]['computer_name'] === 'computer-02' &&
     $subset[1]['status'] === 'missing', 'computer selection with missing computer');
 $registry = [
     ['computer_name'=>'example','description'=>'Database description',
-        'anydesk_address'=>'123456789','anydesk_updated_ts'=>$now-301],
+        'ip_address'=>'192.0.2.11','anydesk_address'=>'123456789','anydesk_updated_ts'=>$now-301],
     ['computer_name'=>'registered-only','description'=>'Registered computer',
-        'anydesk_address'=>null,'anydesk_updated_ts'=>null],
+        'ip_address'=>'2001:db8::12','anydesk_address'=>null,'anydesk_updated_ts'=>null],
 ];
 $merged = merge_registry([$r, health_row(['computer_name'=>'health-only'], $now)], $registry, $now);
 $mergedByName = array_column($merged, null, 'computer_name');
@@ -85,9 +86,21 @@ check($mergedByName['example']['description'] === 'Database description' &&
     $mergedByName['example']['status'] === 'healthy', 'metadata and stale AnyDesk independent of health');
 check($mergedByName['registered-only']['status'] === 'missing' &&
     $mergedByName['registered-only']['anydesk_updated_ts'] === null, 'registered computer without health');
+check($mergedByName['example']['ip_address'] === '192.0.2.11' &&
+    $mergedByName['registered-only']['ip_address'] === '2001:db8::12', 'IPv4 and IPv6 registry addresses retained');
+check($mergedByName['health-only']['ip_address'] === null, 'missing registry entry has a null IP address');
+foreach ([[], ['ip_address'=>null]] as $ipField) {
+    $legacy = $registry[0];
+    unset($legacy['ip_address']);
+    $withoutIp = merge_registry([$r], [array_replace($legacy, $ipField)], $now)[0];
+    check($withoutIp['ip_address'] === null && $withoutIp['description'] === 'Database description' &&
+        $withoutIp['anydesk_address'] === '123456789' && $withoutIp['status'] === 'healthy',
+        'missing or null IP preserves existing metadata and health');
+}
 check(isset($mergedByName['health-only']), 'health-only computer retained');
 $subset = select_computers($merged, ['registered-only'], $now);
-check(count($subset) === 1 && $subset[0]['description'] === 'Registered computer', 'selection retains registry metadata');
+check(count($subset) === 1 && $subset[0]['description'] === 'Registered computer' &&
+    $subset[0]['ip_address'] === '2001:db8::12', 'selection retains registry metadata');
 $folder = sys_get_temp_dir() . '/ida-descriptions-' . bin2hex(random_bytes(8));
 check(mkdir($folder, 0700), 'create description test directory');
 $path = $folder . '/computer_descriptions.json';
