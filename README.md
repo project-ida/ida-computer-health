@@ -96,10 +96,15 @@ either optional column continue to display the other metadata and health measure
 The AnyDesk column displays the last reported address. Clicking a valid address
 opens the standard AnyDesk client on the computer running the browser, if the
 client and its URL handler are installed. Normal AnyDesk authentication still
-applies. Hover over the address for its last report timestamp. A small warning
-appears if the address has not been reported for over five minutes or its
-verification time is unknown. This does not change the computer health status
-or imply that AnyDesk is offline. Demo addresses are not clickable.
+applies. Demo addresses are not clickable.
+
+Hover over the address to see when the monitor last reported AnyDesk online.
+The monitor checks status every 15 minutes and saves the ID locally for 24
+hours. If the ID changes, the previous address can appear until the next
+successful ID lookup. A failed status check or ID lookup leaves the last
+report time unchanged. The dashboard shows a warning when that report is
+over 20 minutes old or its time is unknown. This warning is independent of
+the computer's five-minute “Not reporting” threshold.
 
 ### Optional local description overrides
 

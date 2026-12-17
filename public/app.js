@@ -102,7 +102,7 @@ function anydeskCell(row) {
     let warning = '';
     if (!valid) warning = 'Invalid address';
     else if (age == null) warning = 'Unverified';
-    else if (age > 300) warning = `Last reported ${duration(age)} ago`;
+    else if (age > 20 * 60) warning = `Last reported ${duration(age)} ago`;
     else if (age < -120) warning = 'Clock ahead';
     if (warning) td.append(el('span', warning, 'small anydesk-warning'));
     return td;
